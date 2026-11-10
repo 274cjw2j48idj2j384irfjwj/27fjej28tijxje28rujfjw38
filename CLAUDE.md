@@ -1092,10 +1092,15 @@ The owner speaks Hungarian. Respond in Hungarian when they write in Hungarian.
 ## features/ (Fatality C++ source, owners, Nov 10 2026: "its fatality and should update resolve.c and h and every other ragebot stuff")
 - The owners uploaded the `features/` folder of their Fatality build (aimbot, animations, hitscan, lag_compensation, resolver ...). Only this folder is in the repo: the SDK / the rest of the
   project is not, so nothing here can be compiled or tested in the container. Keep edits small and type safe; the owners build and try it.
-- Resolver (`features/resolver.cpp`): the animation simulates zero / min / max feet yaw, `decide` measures the side from layer 6 (moving) / layer 3 (standing), then yaw trend, hold and per stance
-  stats; misses go through `get_brute_angle` (blacklist + farthest direction). Nov 10 2026 fixes: (1) the learning (stats, `miss_dir`, the hit / miss console line) credits the direction we SHOT with
+- Nov 10 2026, second upload (`features2.7z`): the owners' own newer version replaced the folder (their jitter detector `jit_note` / `jit_eval` from measured side segments,
+  per player yaw calibration `hints`, slow move stance 3, steady hold `hold_seconds`, defensive records skipped in `decide` / brute, xuid slot reset, impact grouping, defensive AA only in
+  yaw mode "random"). It did NOT have the fixes of PR #276, so they were applied again on top of it.
+- Resolver (`features/resolver.cpp`): the animation simulates zero / min / max feet yaw, `decide` measures the side from layer 6 (moving) / layer 3 (standing), then jitter phase, yaw trend, hold and
+  per stance stats; misses go through `get_brute_angle` (blacklist + farthest direction). Our fixes: (1) the learning (stats, `miss_dir`, the hit / miss console line) credits the direction we SHOT with
   (`m_shot_dir`, set in aimbot.cpp at fire time; roll directions count as their min / max side: `side_index`), not `m_setup_dir` (the animation time direction, which brute / measurement may have
-  changed before the shot); (2) a miss whose ray would have hit a tickbase shifted (defensive) or breaking lc record is "miss due to lag compensation" (`lc_miss`): no stats loss, no distrust count,
-  and the brute runs only on the 2nd such miss in a row (`track_t::lc_misses`), so a defensive spammer still gets its side changed; (3) a shot at a safe point (`safety >= safety_no_roll`) teaches the
-  stats nothing (`says_direction`): it hits on every direction; (4) the stats / evidence decay is in ticks of the real tickrate (`time_to_ticks`), it assumed 64 tick. `[stat]` lines now also count
-  lag comp misses. Not tried in game.
+  changed before the shot); (2) `lc_record`: a tickbase shifted (defensive) record, or a breaking lc one on a server WITH lag compensation (`breaking_lc()` is true for every record when
+  cl_lagcompensation / cl_predict is 0: those servers must still learn), is "miss due to defensive / breaking lc record": no stats loss, no distrust count, `m_shots` still goes up (safety escalation),
+  a hit on it teaches nothing, and the brute runs only on the 2nd such miss in a row (`track_t::lc_misses`; the owners' version never bruted on them, so a defensive spammer kept its wrong side forever);
+  (3) a shot at a safe point (`safety >= safety_no_roll`) teaches the stats nothing (`says_direction`); (4) the stats / evidence decay is in ticks of the real tickrate (`time_to_ticks`), it assumed 64 tick.
+- Hitscan (`features/hitscan.cpp`, `hitscan_record`): `has_safepoint` was read before it was computed (always false there), so "extra safety" (`safety_full`) always fell back to `safety_no_roll`
+  and the aimbot took points that miss on the roll directions while a full safe point existed. It is computed first now (a full safety point with damage). Not tried in game.

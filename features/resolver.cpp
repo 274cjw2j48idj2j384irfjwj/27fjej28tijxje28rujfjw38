@@ -50,6 +50,7 @@ namespace
 		unsigned long long xuid = 0;                                     // kinek a trackje (slot ujrahasznalat ellen)
 		int last_tick = 0, consecutive_misses = 0, distrust_until = 0;   // 3 egymas utani miss -> 3 mp-ig csak a brute dolgozik
 		int miss_dir = -1, miss_tick = 0;
+		int lc_misses = 0;                                               // egymas utani lag comp (defensive / breaking lc) missek: a 2.-nal mar dolgozik a brute
 		float ev[2][3] = {};                                         // tobb rekordon at gyujtott bizonyitek [default/flip][zero/min/max]
 		int ev_tick = 0;
 		int hold_dir = -1, hold_tick = 0, hold_mode = 0;                 // utolso meres + a mod (default/flip), amiben szuletett: jitternel a flip-modban mas az oldal
@@ -99,10 +100,10 @@ namespace
 		int stamp = 0;
 		void age(const int now)
 		{
-			if (now < stamp - 64 * 5) { *this = stats_t{}; stamp = now; return; }   // nagy visszaugras: uj palya / meccs
+			if (now < stamp - time_to_ticks(5.f)) { *this = stats_t{}; stamp = now; return; }   // nagy visszaugras: uj palya / meccs
 			if (stamp && now > stamp)
 			{
-				const float f = std::exp2(-static_cast<float>(now - stamp) / (64.f * 20.f));
+				const float f = std::exp2(-static_cast<float>(now - stamp) / static_cast<float>(time_to_ticks(20.f)));
 				for (auto& a : w) for (auto& x : a) x *= f;
 				for (auto& a : l) for (auto& x : a) x *= f;
 			}
@@ -123,10 +124,22 @@ namespace
 		}
 	} stats[MAX_PLAYERS + 1];
 
-	// loves utan: a rekord iranya talalt (win) vagy mellement (loss)
+	// a roll iranyok (min_min / min_extra, max_max / max_extra) a min / max szimulacio masolatai: az oldaluk szamit
+	int side_index(const resolver_direction d)
+	{
+		switch (d)
+		{
+		case resolver_direction::resolver_min_min: case resolver_direction::resolver_min_extra: return 1;
+		case resolver_direction::resolver_max_max: case resolver_direction::resolver_max_extra: return 2;
+		default: return cand_index(d);
+		}
+	}
+
+	// loves utan: az irany, AMIVEL LOTTUNK (m_shot_dir, az aimbot a lovesnel allitja), talalt (win) vagy mellement (loss).
+	// Az m_setup_dir az animaciokori irany: azota a brute / a meres atallithatta, a loves mar a masikkal ment.
 	void stats_credit(const int index, const lag_record_t& rec, const bool win, const float amount, const int now)
 	{
-		const int d = cand_index(rec.m_setup_dir);
+		const int d = side_index(rec.m_shot_dir);
 		if (d < 0 || index < 0 || index > MAX_PLAYERS) return;
 		auto& sts = stats[index];
 		sts.age(now);
@@ -338,7 +351,7 @@ namespace
 			const int md = static_cast<int>(log->m_current_mode) & 1;
 			if (t.ev_tick && now > t.ev_tick)
 			{
-				const float f = std::exp2(-static_cast<float>(now - t.ev_tick) / (64.f * .4f));
+				const float f = std::exp2(-static_cast<float>(now - t.ev_tick) / static_cast<float>(std::max(1, static_cast<int>(time_to_ticks(.4f)))));
 				for (auto& a : t.ev) for (auto& x : a) x *= f;
 			}
 			t.ev_tick = now;
@@ -660,6 +673,24 @@ namespace
 	}
 }
 
+namespace
+{
+	// a rekordot a szerver lag compensationje nem ugy tesztelte, ahogy mi: tickbase shift (defensive, a visszalepo simtime torli a
+	// tortenetet) vagy breaking lc (teleport). Az ilyen miss nem az irany hibaja.
+	// A breaking_lc() lag compensation nelkuli szerveren (cl_lagcompensation / cl_predict 0) MINDEN rekordra igaz: ott nem szamit,
+	// kulonben azokon a szervereken a resolver soha nem tanulna.
+	bool lc_record(const resolver::shot_t& s)
+	{
+		return s.record.m_tickbase_shift || (s.record.m_shot_info.breaking_lc && ConVar::cl_lagcompensation && ConVar::cl_predict);
+	}
+
+	// safe pontra lott loves (a pont minden / a nem-roll iranyokra talal): a talalat / miss nem mond semmit az iranyrol
+	bool says_direction(const resolver::shot_t& s)
+	{
+		return s.safety < penetration::safety_no_roll;
+	}
+}
+
 void resolver::calc_missed_shots(shot_t* shot)
 {
 	const auto log = &player_log::get_log(shot->enemy_index);
@@ -694,10 +725,12 @@ void resolver::calc_missed_shots(shot_t* shot)
 		log->m_shots = 0;
 		log->m_unknown_misses = 0;
 		t.consecutive_misses = 0;
-		stats_credit(shot->enemy_index, shot->record, true, shot->hitinfo.hitgroup == HITGROUP_HEAD ? 1.f : .5f, server_tick);   // fejtalalat erosebb bizonyitek
+		t.lc_misses = 0;
+		if (says_direction(*shot) && !shot->record.m_tickbase_shift)   // safe pont / defensive rekord: a talalat nem mond iranyt
+			stats_credit(shot->enemy_index, shot->record, true, shot->hitinfo.hitgroup == HITGROUP_HEAD ? 1.f : .5f, server_tick);   // fejtalalat erosebb bizonyitek
 		_(fatality_h, "FATALITY ");
 		_(hit_fmt, "resolver hit (dir %s, by %s, err %d/%d, why %s, lag %d, spd %d, hg %d, duck %d, side %d, jit %s)\n");
-		_u(dir_text, resolver_dir_name(shot->record.m_setup_dir));
+		_u(dir_text, resolver_dir_name(shot->record.m_shot_dir));
 		_u(by_text, how_name(have_dec ? dec.how : HOW_NONE));
 		_u(why_text, why_name(have_dec ? dec.why : WHY_OK));
 		_u(jit_text, jit_name(have_dec ? dec.jit : JIT_NONE));
@@ -709,14 +742,19 @@ void resolver::calc_missed_shots(shot_t* shot)
 		stat_report();
 		return;
 	}
-	if (shot->hit && player && player->get_alive() && shot->record.m_tickbase_shift)
+	if (shot->hit && player && player->get_alive() && lc_record(*shot))
 	{
-		// defensive (tickbase-shiftelt) rekord: a miss nem az irany hibaja, nem buntetjuk a resolvert
+		// defensive (tickbase-shiftelt) / breaking lc rekord: a miss nem az irany hibaja, nem buntetjuk a resolvert
+		// (a safety / baim eszkalacio viszont lepjen: a kovetkezo loves ellenuk biztonsagosabb pontra menjen)
+		log->m_shots++;
 		++stat_other_miss;
 		_(fatality_d, "FATALITY ");
-		_(def_fmt, "miss due to defensive record (lag %d, spd %d)\n");
+		_(def_fmt, "miss due to %s record (lag %d, spd %d, bt %d)\n");
+		_(def_shift, "defensive");
+		_(def_break, "breaking lc");
 		interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), fatality_d.c_str());
-		util::print_dev_console(true, Color(255, 255, 255, 255), def_fmt.c_str(), shot->record.m_lagamt, static_cast<int>(shot->record.m_velocity.Length2D()));
+		util::print_dev_console(true, Color(255, 255, 255, 255), def_fmt.c_str(), shot->record.m_tickbase_shift ? def_shift.c_str() : def_break.c_str(),
+			shot->record.m_lagamt, static_cast<int>(shot->record.m_velocity.Length2D()), shot->record.m_shot_info.backtrack_ticks);
 		stat_report();
 		return;
 	}
@@ -725,17 +763,17 @@ void resolver::calc_missed_shots(shot_t* shot)
 		if (shot->record.m_unknown)
 			log->m_unknown_misses++;
 		log->m_shots++;
-		t.miss_dir = static_cast<int>(shot->record.m_setup_dir);
+		t.miss_dir = static_cast<int>(shot->record.m_shot_dir);
 		t.miss_tick = server_tick;
 		for (auto& a : t.ev) for (auto& x : a) x = 0.f;   // miss: a gyujtott bizonyitek ervenytelen, ujrakezdjuk
-		if (!shot->record.m_unknown) stats_credit(shot->enemy_index, shot->record, false, 1.f, server_tick);   // ismeretlen simtime: a miss nem biztos, hogy az iranyon mult
+		if (!shot->record.m_unknown && says_direction(*shot)) stats_credit(shot->enemy_index, shot->record, false, 1.f, server_tick);   // ismeretlen simtime / safe pont: a miss nem biztos, hogy az iranyon mult
 
 		// resolver miss: a loves eltalalta a hitboxot, de nem sebzett -> rossz szog / rossz irany
 		_(fatality_r, "FATALITY ");
 		_(miss_fmt, "miss due to resolver (dir %s, mode %s, shots %d, by %s, err %d/%d, why %s, lag %d, spd %d, duck %d, side %d, jit %s)\n");
 		_(miss_unknown_fmt, "miss due to resolver (dir %s, mode %s, shots %d, by %s, err %d/%d, why %s, lag %d, spd %d, duck %d, side %d, jit %s, unknown simtime)\n");
 		// a _w() titkositott szoveget ad vissza: _u()-val kell visszafejteni
-		_u(dir_text, resolver_dir_name(shot->record.m_setup_dir));
+		_u(dir_text, resolver_dir_name(shot->record.m_shot_dir));
 		_u(mode_text, resolver_mode_name(shot->record.m_resolver_mode));
 		_u(by_text, how_name(have_dec ? dec.how : HOW_NONE));
 		_u(why_text, why_name(have_dec ? dec.why : WHY_OK));
@@ -774,8 +812,19 @@ void resolver::calc_missed_shots(shot_t* shot)
 //  - talalat (nem "legit" celpontnal): a blacklistre kerul minden irany, amelyik nem ugyanazt a hitgroup-ot adta; a legkozelebbi marad
 void resolver::get_brute_angle(shot_t* shot)
 {
-	if (!local_player || !local_player->get_alive() || !local_weapon || shot->record.m_dormant || shot->record.m_tickbase_shift)   // defensive rekord: nincs brute / blacklist
+	if (!local_player || !local_player->get_alive() || !local_weapon || shot->record.m_dormant)
 		return;
+	// defensive / breaking lc rekord: a talalatbol nem tanulunk (a shiftelt animacio nem hiteles), az ELSO missbol sem (a sugar egy rekordon
+	// ment, amit a szerver nem igy tesztelt, a tiltas a jo iranyt is kivenne). A MASODIK egymas utani ilyen missnel viszont mar fut a brute:
+	// kulonben egy folyton defensive-ezo ellenfelen a rossz oldal orokre megmaradna.
+	auto& tl = track_of(shot->enemy_index);
+	const auto lc = lc_record(*shot);
+	if (lc && (shot->hurt || !shot->hit))
+		return;
+	if (lc && ++tl.lc_misses < 2)
+		return;
+	if (lc)
+		tl.lc_misses = 0;
 	const auto player = globals::get_player(shot->enemy_index);
 	if (!player || !player->get_alive())
 		return;
@@ -788,7 +837,7 @@ void resolver::get_brute_angle(shot_t* shot)
 
 	const auto log = &player_log::get_log(shot->enemy_index);
 	auto& t = track_of(shot->enemy_index);
-	if (!shot->hurt && shot->hit && ++t.consecutive_misses >= 3)   // 3 egymas utani miss: 3 mp-ig csak a brute dolgozik
+	if (!lc && !shot->hurt && shot->hit && ++t.consecutive_misses >= 3)   // 3 egymas utani miss: 3 mp-ig csak a brute dolgozik
 	{
 		t.distrust_until = (interfaces::client_state() ? interfaces::client_state()->get_last_server_tick() : 0) + time_to_ticks(3.f);
 		t.consecutive_misses = 0;
