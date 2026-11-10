@@ -1088,3 +1088,14 @@ The owner speaks Hungarian. Respond in Hungarian when they write in Hungarian.
   Built from it: the AA state builder is filled in: states stand / move / slow walk (the cheat's `slide` bind) / duck / air, per state three sliders (yaw add -90..90, jitter range 0..90 with 0 = jitter off, fake amount -100..100; defaults: jitter 0 / 20 / 10 / 12 / 30, fake 100 except slow walk -100), written into `yaw add` + `add`, `jitter` + `Jitter range`, `fake amount` when "AA states" is on and the state or a slider changes; a control `get_reference` does not
   find is skipped and named once in the console (the group of `slide` / `fake duck` is a guess: "movement"). Pitch, yaw base and the fake switch stay the user's own menu. New "Binds" panel (double tap / hide shots / fake duck / slow walk read from those controls) and the state name under the crosshair tag. NOT tried in game; value ranges of the cheat's sliders are taken from that script.
 
+
+## features/ (Fatality C++ source, owners, Nov 10 2026: "its fatality and should update resolve.c and h and every other ragebot stuff")
+- The owners uploaded the `features/` folder of their Fatality build (aimbot, animations, hitscan, lag_compensation, resolver ...). Only this folder is in the repo: the SDK / the rest of the
+  project is not, so nothing here can be compiled or tested in the container. Keep edits small and type safe; the owners build and try it.
+- Resolver (`features/resolver.cpp`): the animation simulates zero / min / max feet yaw, `decide` measures the side from layer 6 (moving) / layer 3 (standing), then yaw trend, hold and per stance
+  stats; misses go through `get_brute_angle` (blacklist + farthest direction). Nov 10 2026 fixes: (1) the learning (stats, `miss_dir`, the hit / miss console line) credits the direction we SHOT with
+  (`m_shot_dir`, set in aimbot.cpp at fire time; roll directions count as their min / max side: `side_index`), not `m_setup_dir` (the animation time direction, which brute / measurement may have
+  changed before the shot); (2) a miss whose ray would have hit a tickbase shifted (defensive) or breaking lc record is "miss due to lag compensation" (`lc_miss`): no stats loss, no distrust count,
+  and the brute runs only on the 2nd such miss in a row (`track_t::lc_misses`), so a defensive spammer still gets its side changed; (3) a shot at a safe point (`safety >= safety_no_roll`) teaches the
+  stats nothing (`says_direction`): it hits on every direction; (4) the stats / evidence decay is in ticks of the real tickrate (`time_to_ticks`), it assumed 64 tick. `[stat]` lines now also count
+  lag comp misses. Not tried in game.
