@@ -101,24 +101,24 @@ enum class resolver_direction
 	resolver_direction_max,
 };
 
-inline resolver_direction& operator++( resolver_direction& s, int )
+inline resolver_direction& operator++(resolver_direction& s, int)
 {
 #ifndef RELEASE
-	if ( s == resolver_direction::resolver_direction_max )
+	if (s == resolver_direction::resolver_direction_max)
 		__debugbreak();
 #endif
-	s = static_cast< resolver_direction >( static_cast< int >( s ) + 1 );
+	s = static_cast<resolver_direction>(static_cast<int>(s) + 1);
 
 	return s;
 }
 
-inline resolver_mode& operator++( resolver_mode& s, int )
+inline resolver_mode& operator++(resolver_mode& s, int)
 {
 #ifndef RELEASE
-	if ( s == resolver_mode::resolver_mode_max )
+	if (s == resolver_mode::resolver_mode_max)
 		__debugbreak();
 #endif
-	s = static_cast< resolver_mode >( static_cast< int >( s ) + 1 );
+	s = static_cast<resolver_mode>(static_cast<int>(s) + 1);
 
 	return s;
 }
@@ -140,9 +140,9 @@ struct addons_t
 struct state_info
 {
 	CCSGOPlayerAnimState m_animstate = {};
-	ALIGN16 matrix3x4_t m_pristine_matrix[ 128 ] = {};
-	ALIGN16 matrix3x4_t m_matrix[ 128 ] = {};
-	ALIGN16 matrix3x4_t m_extra_matrix[ 128 ] = {};
+	ALIGN16 matrix3x4_t m_pristine_matrix[128] = {};
+	ALIGN16 matrix3x4_t m_matrix[128] = {};
+	ALIGN16 matrix3x4_t m_extra_matrix[128] = {};
 	QAngle m_abs_ang = {};
 	std::array<float, 24> m_poses = {};
 	float m_simulated_yaw = {};
@@ -152,21 +152,21 @@ struct state_info
 };
 
 template<typename E, class T, E N>
-class enum_array : public std::array<T, static_cast< std::size_t >( N )> {
+class enum_array : public std::array<T, static_cast<std::size_t>(N)> {
 public:
-	T& operator[] ( E e )
+	T& operator[] (E e)
 	{
-		return std::array<T, static_cast< std::size_t >( N )>::operator[]( static_cast< std::size_t >( e ) );
+		return std::array<T, static_cast<std::size_t>(N)>::operator[](static_cast<std::size_t>(e));
 	}
 
-	const T& operator[] ( E e ) const
+	const T& operator[] (E e) const
 	{
-		return std::array<T, static_cast< std::size_t >( N )>::operator[]( static_cast< std::size_t >( e ) );
+		return std::array<T, static_cast<std::size_t>(N)>::operator[](static_cast<std::size_t>(e));
 	}
 
-	E distance( T e ) const
+	E distance(T e) const
 	{
-		return static_cast< E >( std::distance( std::array< T, static_cast< std::size_t >( N ) >::begin(), e ) );
+		return static_cast<E>(std::distance(std::array< T, static_cast<std::size_t>(N) >::begin(), e));
 	}
 };
 
@@ -175,15 +175,15 @@ class enum_vector : public std::vector<T>
 {
 public:
 	enum_vector() : std::vector<T>() {}
-	enum_vector( E size ) : std::vector<T>( static_cast< std::size_t >( size ) ) {}
-	T& operator[] ( E e )
+	enum_vector(E size) : std::vector<T>(static_cast<std::size_t>(size)) {}
+	T& operator[] (E e)
 	{
-		return std::vector<T>::operator[]( static_cast< std::size_t >( e ) );
+		return std::vector<T>::operator[](static_cast<std::size_t>(e));
 	}
 
-	const T& operator[] ( E e ) const
+	const T& operator[] (E e) const
 	{
-		return std::vector<T>::operator[]( static_cast< std::size_t >( e ) );
+		return std::vector<T>::operator[](static_cast<std::size_t>(e));
 	}
 };
 
@@ -191,44 +191,44 @@ struct C_AnimationLayer;
 struct lag_record_t
 {
 	lag_record_t() {}
-	lag_record_t( C_CSPlayer* player );
+	lag_record_t(C_CSPlayer* player);
 
-	void setup_matrices( resolver_direction direction = resolver_direction::resolver_invalid, bool extrapolated = false );
+	void setup_matrices(resolver_direction direction = resolver_direction::resolver_invalid, bool extrapolated = false);
 
-	matrix3x4_t* matrix( resolver_direction direction )
+	matrix3x4_t* matrix(resolver_direction direction)
 	{
-		return m_state[ direction ].m_matrix;
+		return m_state[direction].m_matrix;
 	}
 
-	matrix3x4_t* extra_matrix( resolver_direction direction )
+	matrix3x4_t* extra_matrix(resolver_direction direction)
 	{
-		if ( !m_last_ang_differs )
+		if (!m_last_ang_differs)
 			return nullptr;
 
-		return m_state[ direction ].m_extra_matrix;
+		return m_state[direction].m_extra_matrix;
 	}
 
-	static float get_resolver_roll( const resolver_direction state )
+	static float get_resolver_roll(const resolver_direction state)
 	{
-		switch ( state )
+		switch (state)
 		{
-			case resolver_direction::resolver_min_min:
-			case resolver_direction::resolver_max_extra:
-				return 50.f;
-			case resolver_direction::resolver_max_max:
-			case resolver_direction::resolver_min_extra:
-				return -50.f;
-			default:
-				return 0.f;
+		case resolver_direction::resolver_min_min:
+		case resolver_direction::resolver_max_extra:
+			return 50.f;
+		case resolver_direction::resolver_max_max:
+		case resolver_direction::resolver_min_extra:
+			return -50.f;
+		default:
+			return 0.f;
 		}
 	}
 
 	bool can_delay_shot() const;
-	int ticks_behind( int lag = -1 ) const;
+	int ticks_behind(int lag = -1) const;
 	bool delay_shot() const;
 	bool breaking_lc() const;
 
-	matrix3x4_t m_visual_matrix[ 128 ] = {};
+	matrix3x4_t m_visual_matrix[128] = {};
 
 	int m_index = {};
 	enum_array<resolver_direction, state_info, resolver_direction::resolver_direction_max> m_state = {};
@@ -260,6 +260,7 @@ struct lag_record_t
 	int m_server_tick = {};
 
 	QAngle m_eye_angles = {};
+	QAngle m_prev_eye_angle = {}; // eye angles of the previous record (set at record creation)
 	float m_yaw_modifier = {};
 
 	resolver_direction m_shot_dir = {};
@@ -302,16 +303,16 @@ struct circular_buffer
 {
 	circular_buffer()
 	{
-		if ( ( max_size_ = N ) > 0 )
-			elem_.resize( max_size_ );
+		if ((max_size_ = N) > 0)
+			elem_.resize(max_size_);
 	}
 
-	circular_buffer( const size_t sz ) : max_size_( sz )
+	circular_buffer(const size_t sz) : max_size_(sz)
 	{
-		elem_.resize( max_size_ );
+		elem_.resize(max_size_);
 	}
 
-	circular_buffer( const circular_buffer& other )
+	circular_buffer(const circular_buffer& other)
 	{
 		max_size_ = other.max_size_;
 		current_ = other.current_;
@@ -320,7 +321,7 @@ struct circular_buffer
 
 	}
 
-	circular_buffer& operator=( const circular_buffer& other )
+	circular_buffer& operator=(const circular_buffer& other)
 	{
 		max_size_ = other.max_size_;
 		current_ = other.current_;
@@ -330,7 +331,7 @@ struct circular_buffer
 		return *this;
 	}
 
-	circular_buffer( circular_buffer&& other ) noexcept
+	circular_buffer(circular_buffer&& other) noexcept
 	{
 		max_size_ = other.max_size_;
 		current_ = other.current_;
@@ -343,8 +344,8 @@ struct circular_buffer
 
 	~circular_buffer() = default;
 
-	[[nodiscard]] inline T& operator[] ( size_t idx ) { return elem_[ ( current_ + idx ) % max_size_ ]; }
-	[[nodiscard]] inline const T& operator[] ( size_t idx ) const { return elem_[ ( current_ + idx ) % max_size_ ]; }
+	[[nodiscard]] inline T& operator[] (size_t idx) { return elem_[(current_ + idx) % max_size_]; }
+	[[nodiscard]] inline const T& operator[] (size_t idx) const { return elem_[(current_ + idx) % max_size_]; }
 	[[nodiscard]] inline int size() const { return size_; }
 	[[nodiscard]] inline bool empty() const { return size_ == 0; }
 
@@ -353,40 +354,40 @@ struct circular_buffer
 	inline void pop_back() { --size_; }
 	inline void pop_front() { ++current_; --size_; }
 
-	inline void reserve( size_t newsize )
+	inline void reserve(size_t newsize)
 	{
-		if ( newsize == max_size_ )
+		if (newsize == max_size_)
 			return;
 
-		elem_.resize( max_size_ = newsize );
+		elem_.resize(max_size_ = newsize);
 		size_ = 0;
 		current_ = 0;
 	}
 
-	inline void resize( size_t newsize )
+	inline void resize(size_t newsize)
 	{
-		elem_.resize( max_size_ = newsize );
+		elem_.resize(max_size_ = newsize);
 		size_ = max_size_;
 	}
 
 	template<class... Args>
-	inline T* emplace_back( Args&&... args ) { assert( size_ < max_size_ ); elem_[ ( current_ + size_++ ) % max_size_ ] = T( std::forward<Args>( args )... ); return &elem_[ ( current_ + size_ - 1 ) % max_size_ ]; }
-	inline T* push_back( T&& item ) { return emplace_back( std::move( item ) ); }
-	[[nodiscard]] inline T* push_back() { return size_ >= max_size_ ? nullptr : &elem_[ ( current_ + size_++ ) % max_size_ ]; }
+	inline T* emplace_back(Args&&... args) { assert(size_ < max_size_); elem_[(current_ + size_++) % max_size_] = T(std::forward<Args>(args)...); return &elem_[(current_ + size_ - 1) % max_size_]; }
+	inline T* push_back(T&& item) { return emplace_back(std::move(item)); }
+	[[nodiscard]] inline T* push_back() { return size_ >= max_size_ ? nullptr : &elem_[(current_ + size_++) % max_size_]; }
 
 	template<class... Args>
-	inline void emplace_front( Args&&... args ) { assert( size_ < max_size_ ); elem_[ --current_ % max_size_ ] = T( std::forward<Args>( args )... ); ++size_; }
-	inline void push_front( T&& item ) { emplace_front( std::move( item ) ); }
-	[[nodiscard]] inline T* push_front() { if ( size_ >= max_size_ ) return nullptr; ++size_; return &elem_[ --current_ % max_size_ ]; }
+	inline void emplace_front(Args&&... args) { assert(size_ < max_size_); elem_[--current_ % max_size_] = T(std::forward<Args>(args)...); ++size_; }
+	inline void push_front(T&& item) { emplace_front(std::move(item)); }
+	[[nodiscard]] inline T* push_front() { if (size_ >= max_size_) return nullptr; ++size_; return &elem_[--current_ % max_size_]; }
 
-	[[nodiscard]] inline T& back() { return elem_[ ( current_ + size_ - 1 ) % max_size_ ]; }
-	[[nodiscard]] inline T& front() { return elem_[ current_ % max_size_ ]; }
+	[[nodiscard]] inline T& back() { return elem_[(current_ + size_ - 1) % max_size_]; }
+	[[nodiscard]] inline T& front() { return elem_[current_ % max_size_]; }
 
-	inline void sort( std::function<bool( const T&, const T& )> pred )
+	inline void sort(std::function<bool(const T&, const T&)> pred)
 	{
 		current_ = current_ % max_size_;
-		assert( current_ % max_size_ + size_ <= max_size_ );
-		std::sort( elem_.begin() + current_ % max_size_, elem_.begin() + current_ % max_size_ + size_, pred );
+		assert(current_ % max_size_ + size_ <= max_size_);
+		std::sort(elem_.begin() + current_ % max_size_, elem_.begin() + current_ % max_size_ + size_, pred);
 	}
 
 	std::vector<T> elem_{};
@@ -399,13 +400,13 @@ struct queue_element;
 struct mstudiobone_t;
 struct player_log_t
 {
-	player_log_t() : record( 0 )
+	player_log_t() : record(0)
 	{
-		for ( auto& mode : m_mode )
+		for (auto& mode : m_mode)
 			mode = {};
 	}
 
-	void reset( C_CSPlayer* player )
+	void reset(C_CSPlayer* player)
 	{
 		record.clear();
 		m_shots_spread = 0;
@@ -424,17 +425,17 @@ struct player_log_t
 		m_last_eye_angle = {};
 		m_last_valid = 0;
 
-		for ( auto& mode : m_mode )
-			mode.m_side[ resolver_side::resolver_left ].m_blacklist = mode.m_side[ resolver_side::resolver_right ].m_blacklist = {};
+		for (auto& mode : m_mode)
+			mode.m_side[resolver_side::resolver_left].m_blacklist = mode.m_side[resolver_side::resolver_right].m_blacklist = {};
 
-		if ( player && player->get_player_info().xuid != xuid )
+		if (player && player->get_player_info().xuid != xuid)
 		{
-			for ( auto& mode : m_mode )
+			for (auto& mode : m_mode)
 				mode = {};
 
 			m_unknown = true;
 			nospread.m_pitch_cycle = 0;
-			memset( &state, 0, sizeof( state ) );
+			memset(&state, 0, sizeof(state));
 			m_has_state = false;
 			m_last_flip_tick = 0;
 		}
@@ -514,12 +515,12 @@ struct player_log_t
 
 	float m_proxy_pitch = 0.f;
 
-	resolver_direction get_dir( const lag_record_t* record = nullptr )
+	resolver_direction get_dir(const lag_record_t* record = nullptr)
 	{
-		if ( !record )
-			return m_mode[ !this->record.empty() && this->record.back().m_shot ? resolver_mode::resolver_shot : m_current_mode ].m_side[ m_current_side ].m_current_dir;
+		if (!record)
+			return m_mode[!this->record.empty() && this->record.back().m_shot ? resolver_mode::resolver_shot : m_current_mode].m_side[m_current_side].m_current_dir;
 
-		return m_mode[ record->m_resolver_mode ].m_side[ record->m_resolver_side ].m_current_dir;
+		return m_mode[record->m_resolver_mode].m_side[record->m_resolver_side].m_current_dir;
 	}
 
 	struct
@@ -670,5 +671,5 @@ struct visual_data_t
 	bool has_matrix = false;
 	std::vector<std::pair< Vector, Vector>> skeleton_poses{};
 	std::vector<std::pair< Vector, Vector>> history_skeleton_poses{};
-	Vector aimpoints[ 128 ]{};
+	Vector aimpoints[128]{};
 };

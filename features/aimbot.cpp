@@ -148,7 +148,7 @@ void aimbot::run()
 		}
 	}
 
-	auto target_command = globals::current_cmd->command_number - std::min(sv_maxusrcmdprocessticks / 2 - 1, time_to_ticks(interfaces::globals()->curtime - weapon->get_next_primary_attack())); // closest to standing in fakeduck
+	auto target_command = globals::current_cmd->command_number - std::max(0, std::min(sv_maxusrcmdprocessticks / 2 - 1, time_to_ticks(interfaces::globals()->curtime - weapon->get_next_primary_attack()))); // closest to standing in fakeduck
 	if (!vars::aim.fake_duck->get<bool>() || target_command <= globals::first_cmd->command_number)
 		target_command = globals::current_cmd->command_number;
 

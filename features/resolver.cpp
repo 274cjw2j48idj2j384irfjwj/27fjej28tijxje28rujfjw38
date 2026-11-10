@@ -4,10 +4,10 @@
 // a SZERVER altal kuldott adatot adja vissza. Ket jel van (mind a szimulalt allapotok es a valos rekord osszevetese):
 //   1. mozgas:  6-os layer lejatszasi sebesseg + ciklus (egymast keresztellenorzik)
 //   2. allas:   3-as layer (ADJUST), a lab-yaw ugrasat jelzi (LBY frissites / snap)
-//   4. tapasztalat: jatekosonkent es allapotonkent (all / mozog / levegoben) szamolja, melyik irany talalt / melyik nem; ha nincs mérés, ebbol dont.
+//   4. tapasztalat: jatekosonkent es allapotonkent (all / mozog / levegoben) szamolja, melyik irany talalt / melyik nem; ha nincs meres, ebbol dont.
 //   3. yaw-trend (tanulo): a latszolagos eye yaw ugrasanak elojele / a celpontunkhoz viszonyitott oldal adja az oldalt. Az elojel-
-//      megfeleltetest es a megbizhatosagot menet kozben az eros layer-merésekbol tanulja, es csak bizonyitott egyezes utan szamit.
-// Ha nincs mérés, a resolver nem tippel: a brute (get_brute_angle) dolgozik.
+//      megfeleltetest es a megbizhatosagot menet kozben az eros layer-meresekbol tanulja, es csak bizonyitott egyezes utan szamit.
+// Ha nincs meres, a resolver nem tippel: a brute (get_brute_angle) dolgozik.
 //
 // A fajl masodik fele a "vezetekek": extrapolacio, fal-eszleles, loves-eventek, loves <-> talalat parositas (valtozatlan az eredetibol).
 #include <algorithm>
@@ -23,9 +23,11 @@ namespace
 	constexpr resolver_direction CAND[3] = { resolver_direction::resolver_zero, resolver_direction::resolver_min, resolver_direction::resolver_max };
 
 	// hogyan szuletett a dontes
-	enum { HOW_NONE, HOW_MOVE, HOW_MOVE2, HOW_STAND, HOW_HINT, HOW_PRIOR, HOW_HOLD, HOW_ACC };
+	enum { HOW_NONE, HOW_MOVE, HOW_MOVE2, HOW_STAND, HOW_HINT, HOW_PRIOR, HOW_HOLD, HOW_ACC, HOW_JIT };
 	// miert nem sikerult a meres
-	enum { WHY_OK, WHY_AIR, WHY_SLOW, WHY_NOSIM, WHY_NOCHOKE, WHY_WEAK, WHY_CONFLICT, WHY_NOEVENT, WHY_VETO, WHY_DISTRUST };
+	enum { WHY_OK, WHY_AIR, WHY_SLOW, WHY_NOSIM, WHY_NOCHOKE, WHY_WEAK, WHY_CONFLICT, WHY_NOEVENT, WHY_VETO, WHY_DISTRUST, WHY_DEFENSIVE, WHY_JITTER };
+	// jitter fajta: nincs / gyors (minden frissitesnel valt) / lassu (szabalyos idokozonkent valt)
+	enum { JIT_NONE, JIT_FAST, JIT_SLOW };
 
 	struct signal_t
 	{
@@ -37,25 +39,32 @@ namespace
 		float vote_w = 0.f;
 	};
 
-	struct decision_t { int tick = -1, how = HOW_NONE, err = 100, margin = 0, why = WHY_OK; };
+	struct decision_t { int tick = -1, how = HOW_NONE, err = 100, margin = 0, why = WHY_OK, jit = JIT_NONE; };
+
+	// 5. JITTER. A mert (eros) oldalak (1 = min, 2 = max) szegmensei: egy szegmens = egymas utani azonos oldalu meresek.
+	// t0 / t1: az elso / utolso meres szerver-ticke, r0 / r1: ugyanez rekord-szamlaloval (a gyors jitter parosan valt).
+	struct seg_t { int side = 0, t0 = 0, t1 = 0, r0 = 0, r1 = 0; };
 
 	struct track_t
 	{
+		unsigned long long xuid = 0;                                     // kinek a trackje (slot ujrahasznalat ellen)
 		int last_tick = 0, consecutive_misses = 0, distrust_until = 0;   // 3 egymas utani miss -> 3 mp-ig csak a brute dolgozik
 		int miss_dir = -1, miss_tick = 0;
-		int lc_misses = 0;                                               // egymas utani lag comp (tickbase shift / breaking lc) missek: a 2.-nal dolgozik a brute
 		float ev[2][3] = {};                                         // tobb rekordon at gyujtott bizonyitek [default/flip][zero/min/max]
 		int ev_tick = 0;
 		int hold_dir = -1, hold_tick = 0, hold_mode = 0;                 // utolso meres + a mod (default/flip), amiben szuletett: jitternel a flip-modban mas az oldal
+		float hold_eye = 0.f;                                            // az eye yaw a meresnel (allva / lassan a folytonossag ellenorzesehez)
 		float prev_eye = 0.f;                                            // az elozo rekord eye yaw-ja (yaw-trend)
 		bool have_prev_eye = false;
+		seg_t seg[6];                                                  // az utolso mert oldal-szegmensek (jitter felismeres), legujabb a vegen
+		int nseg = 0, rec_n = 0;                                         // szegmensek szama; rekord-szamlalo (minden frissites)
 		decision_t dec[64];                                            // a dontesek a loves-logokhoz (tick & 63)
 	} tracks[MAX_PLAYERS + 1];
 
 	track_t& track_of(const int index) { return tracks[std::clamp(index, 0, MAX_PLAYERS)]; }
 
 	// 3. YAW-TREND jelek (elojel +1 / -1): [0] az eye yaw ugrasanak iranya, [1] az oldal, amerre az eye yaw a celpontunkhoz kepest all.
-	// Hogy az elojel melyik oldalnak (min / max) felel meg, es mennyire megbizhato, az eros layer-merésekbol tanulodik (globalis, lassan felejt).
+	// Hogy az elojel melyik oldalnak (min / max) felel meg, es mennyire megbizhato, az eros layer-meresekbol tanulodik (globalis, lassan felejt).
 	struct hint_cal_t
 	{
 		float same = 0.f, flip = 0.f;
@@ -64,27 +73,36 @@ namespace
 		float reliability() const { return total() > 0.f ? std::max(same, flip) / total() : 0.f; }
 		int mapping() const { return same >= flip ? 1 : -1; }
 		bool usable() const { return total() >= 6.f && reliability() >= .75f; }
-	} g_hint[2];
+	} g_hint[2];                                   // globalis (tartalek): csak akkor, ha a jatekosnak meg nincs sajat kalibracioja
+	hint_cal_t hints[MAX_PLAYERS + 1][2];        // jatekosonkent (ugyanaz az AA-konvencio): a sajat kalibracio elsobbseget elvez
 
-	// 4. TAPASZTALAT. Allapot (stance): 0 all, 1 mozog, 2 levegoben. Minden (stance, irany) parra: w = erosen mert vagy talalt, l = mellelott.
+	// a jatekos sajat kalibracioja, ha mar van eleg adata (4+ eros meres); kulonben a globalis
+	const hint_cal_t& hint_for(const int index, const int k)
+	{
+		const auto& own = hints[std::clamp(index, 0, MAX_PLAYERS)][k];
+		return own.total() >= 4.f ? own : g_hint[k];
+	}
+
+	// 4. TAPASZTALAT. Allapot (stance): 0 all, 1 mozog, 2 levegoben, 3 lassu mozgas (<30). Minden (stance, irany) parra: w = erosen mert vagy talalt, l = mellelott.
 	// Lassan felejt (20 mp felezesi ido), igy a tobbszori kitekintes alatt megmarad, de uj kor / uj jatekos utan elmosodik.
 	int stance_of(const lag_record_t& r)
 	{
 		if (!(r.m_flags & FL_ONGROUND)) return 2;
-		return r.m_layers[6].m_flWeight == 0.f && r.m_layers[6].m_flPlaybackRate < 0.000001f ? 0 : 1;
+		if (r.m_velocity.Length2D() < 10.f || (r.m_layers[6].m_flWeight == 0.f && r.m_layers[6].m_flPlaybackRate < 0.000001f)) return 0;
+		return r.m_velocity.Length2D() < 30.f ? 3 : 1;   // 3: lassu mozgas (ott nincs layer-jel, kulon tapasztalat)
 	}
 	int cand_index(const resolver_direction d) { return d == resolver_direction::resolver_zero ? 0 : d == resolver_direction::resolver_min ? 1 : d == resolver_direction::resolver_max ? 2 : -1; }
 
 	struct stats_t
 	{
-		float w[3][3] = {}, l[3][3] = {};
+		float w[4][3] = {}, l[4][3] = {};
 		int stamp = 0;
 		void age(const int now)
 		{
-			if (now < stamp - time_to_ticks(5.f)) { *this = stats_t{}; stamp = now; return; }   // nagy visszaugras: uj palya / meccs
+			if (now < stamp - 64 * 5) { *this = stats_t{}; stamp = now; return; }   // nagy visszaugras: uj palya / meccs
 			if (stamp && now > stamp)
 			{
-				const float f = std::exp2(-static_cast<float>(now - stamp) / static_cast<float>(time_to_ticks(20.f)));
+				const float f = std::exp2(-static_cast<float>(now - stamp) / (64.f * 20.f));
 				for (auto& a : w) for (auto& x : a) x *= f;
 				for (auto& a : l) for (auto& x : a) x *= f;
 			}
@@ -105,22 +123,10 @@ namespace
 		}
 	} stats[MAX_PLAYERS + 1];
 
-	// a roll iranyok (min_min / min_extra, max_max / max_extra) a min / max szimulacio masolatai: az oldaluk szamit
-	int side_index(const resolver_direction d)
-	{
-		switch (d)
-		{
-		case resolver_direction::resolver_min_min: case resolver_direction::resolver_min_extra: return 1;
-		case resolver_direction::resolver_max_max: case resolver_direction::resolver_max_extra: return 2;
-		default: return cand_index(d);
-		}
-	}
-
-	// loves utan: az irany, AMIVEL LOTTUNK (m_shot_dir), talalt (win) vagy mellement (loss). Az m_setup_dir az animaciokori irany:
-	// azota a brute / a meres atallithatta, a loves mar a masikkal ment.
+	// loves utan: a rekord iranya talalt (win) vagy mellement (loss)
 	void stats_credit(const int index, const lag_record_t& rec, const bool win, const float amount, const int now)
 	{
-		const int d = side_index(rec.m_shot_dir);
+		const int d = cand_index(rec.m_setup_dir);
 		if (d < 0 || index < 0 || index > MAX_PLAYERS) return;
 		auto& sts = stats[index];
 		sts.age(now);
@@ -171,7 +177,7 @@ namespace
 		if (br < 0 && bc < 0) { s.why = spread3(er) < .02f && spread3(ec) < .02f ? WHY_NOCHOKE : WHY_WEAK; return s; }
 		const bool agree = br >= 0 && bc >= 0;
 		const float single_margin = br >= 0 ? rm : cm;
-		if (!agree && single_margin < .08f) { s.why = WHY_WEAK; s.vote = br >= 0 ? br : bc; s.vote_w = single_margin; return s; }   // egy jel, alig jobb a masodiknal: nem meres (a hitscan safe pontot kap)
+		if (!agree && single_margin < .08f) { s.why = WHY_WEAK; if (r->m_velocity.Length2D() >= 30.f) { s.vote = br >= 0 ? br : bc; s.vote_w = single_margin; } return s; }   // lassu mozgasnal (a lejatszasi sebesseg keves) nem gyujtunk   // egy jel, alig jobb a masodiknal: nem meres (a hitscan safe pontot kap)
 		s.dir = br >= 0 ? br : bc;
 		s.err = br >= 0 ? re : ce;
 		s.margin = single_margin;
@@ -208,25 +214,131 @@ namespace
 	// az utolso ervenyes irany (kizarolag) a ciklusokhoz: harom utas modban a roll iranyok nem kellenek
 	resolver_direction dir_end() { return three_way_only() ? resolver_direction::resolver_max_extra : resolver_direction::resolver_direction_max; }
 
+	// mennyi ideig ervenyes az utolso meres: allva a layer 3 esemenyek ritkak (LBY-frissites ~1,1 mp), ezert hosszan; lassu mozgasnal kozepesen;
+	// levegoben 2 mp; egyebkent 1 mp. Allva / lassan csak akkor, ha az eye yaw nem ugrott (a statikus oldal nem valtozott).
+	float hold_seconds(const lag_record_t& r, const float hold_eye)
+	{
+		if (!(r.m_flags & FL_ONGROUND)) return 2.f;
+		const bool steady = std::abs(math::normalize_float(r.m_eye_angles.y - hold_eye)) < 20.f;
+		const float spd = r.m_velocity.Length2D();
+		if (spd < 10.f) return steady ? 3.5f : 1.f;
+		if (spd < 30.f) return steady ? 2.5f : 1.f;
+		return 1.f;
+	}
+
+	// A jitter-elorejelzes pontossaga eles adaton: minden eros meres elott megnezzuk, mit josolt volna a minta (ok = egyezett, bad = nem)
+	int jp_ok[3] = {}, jp_bad[3] = {};
+
+	// Egy eros, oldalt (min / max) mutato meres bejegyzese. Nulla (kozep) meres vagy 5 mp szunet: a minta elavult.
+	void jit_note(track_t& t, const int side, const int now)
+	{
+		if (side != 1 && side != 2) { t.nseg = 0; return; }
+		if (t.nseg > 0 && now - t.seg[t.nseg - 1].t1 > time_to_ticks(5.f)) t.nseg = 0;
+		if (t.nseg > 0 && t.seg[t.nseg - 1].side == side) { t.seg[t.nseg - 1].t1 = now; t.seg[t.nseg - 1].r1 = t.rec_n; return; }
+		if (t.nseg == 6) { for (int i = 0; i < 5; ++i) t.seg[i] = t.seg[i + 1]; --t.nseg; }
+		t.seg[t.nseg++] = seg_t{ side, now, now, t.rec_n, t.rec_n };
+	}
+
+	struct jitter_t { int kind = JIT_NONE, side = -1; };   // side: az elorejelzett oldal (1 min, 2 max) vagy -1 (nem biztos)
+
+	// Jitter felismeres CSAK meresekbol (nincs talalgatas): legalabb 4 egymas utani, valtakozo oldalu szegmens kell.
+	//  - gyors: minden szegmens parosan ismetlodo rekordokon van (az oldal a rekord paritasat koveti) -> a kovetkezo rekord oldala szamolhato
+	//  - lassu: a valtasok idopontja (a ket szegmens kozti resbol becsulve) szabalyos idokozonkent kovetkezik -> az aktualis fazis szamolhato,
+	//    de csak ha a becsult idopont nem esik egy valtas hataraba (kulonben nincs elorejelzes: a hitscan safe pontot kap)
+	jitter_t jit_eval(const track_t& t, const int now)
+	{
+		jitter_t j;
+		if (t.nseg < 5) return j;   // 5 szegmens = 4 valtas
+		const auto& z = t.seg[t.nseg - 5];
+		const auto& a = t.seg[t.nseg - 4];
+		const auto& b = t.seg[t.nseg - 3];
+		const auto& c = t.seg[t.nseg - 2];
+		const auto& d = t.seg[t.nseg - 1];
+		if (now - d.t1 > time_to_ticks(5.f)) return j;
+
+		// gyors
+		const seg_t* q[5] = { &z, &a, &b, &c, &d };
+		bool fast = d.r1 - z.r0 <= 9;   // az 5 szegmens legfeljebb 10 rekordon belul van (a ritka hibas meres ne adjon latszolagos valtakozast)
+		for (const auto* e : q)
+			if ((e->r1 - e->r0) % 2 != 0 || ((e->side + e->r0) & 1) != ((z.side + z.r0) & 1)) { fast = false; break; }
+		if (fast)
+		{
+			j.kind = JIT_FAST;
+			const int dr = t.rec_n - d.r1;
+			if (dr >= 0 && dr <= 4) j.side = dr % 2 ? 3 - d.side : d.side;
+			return j;
+		}
+
+		// lassu: a 4 valtas kozotti 3 idokoz egyezzen
+		const float sa = (z.t1 + a.t0) * .5f, ua = (a.t0 - z.t1) * .5f;
+		const float sb = (a.t1 + b.t0) * .5f, ub = (b.t0 - a.t1) * .5f;
+		const float sc = (b.t1 + c.t0) * .5f, uc = (c.t0 - b.t1) * .5f;
+		const float sd = (c.t1 + d.t0) * .5f, ud = (d.t0 - c.t1) * .5f;
+		const float p0 = sb - sa, p1 = sc - sb, p2 = sd - sc, period = (sd - sa) / 3.f;
+		if (period < 6.f || period > static_cast<float>(time_to_ticks(3.f))) return j;
+		if (std::max({ ua, ub, uc, ud }) > .25f * period) return j;   // a valtas idopontja legfeljebb a periodus negyedevel lehet bizonytalan (kulonben a szabalyossag nem bizonyithato)
+		if (std::abs(p0 - p1) > ua + 2.f * ub + uc + .15f * std::max(p0, p1) || std::abs(p1 - p2) > ub + 2.f * uc + ud + .15f * std::max(p1, p2)) return j;
+		j.kind = JIT_SLOW;
+		const float e = static_cast<float>(now) - sd;
+		const float tol = ud + .15f * period;
+		const int k0 = static_cast<int>(std::floor((e - tol) / period)), k1 = static_cast<int>(std::floor((e + tol) / period));
+		if (k0 == k1 && k0 >= 0 && k0 <= 2) j.side = k0 % 2 ? 3 - d.side : d.side;
+		return j;
+	}
+
 	// Egyetlen resolver-dontes egy rekordra.
 	template<typename L> void decide(C_CSPlayer* p, lag_record_t* r, L* log)
 	{
 		if (!local_player || !p || !r || !log || r->m_index < 0 || r->m_index > MAX_PLAYERS || !p->is_enemy() || p->get_player_info().fakeplayer) return;
 		auto& t = tracks[r->m_index];
 		const int now = r->m_server_tick;
-		if (t.last_tick && now - t.last_tick > time_to_ticks(3.f)) t = track_t{};   // halal / ujraszuletes / dormant utan tiszta lap
+		// MAS JATEKOS ugyanabban a slotban (kilepes / belepes): minden tanult adat (track, tapasztalat, yaw-kalibracio) tiszta lap
+		const auto xuid = static_cast<unsigned long long>(p->get_player_info().xuid);
+		if (t.xuid != xuid)
+		{
+			t = track_t{};
+			stats[r->m_index] = stats_t{};
+			hints[r->m_index][0] = hints[r->m_index][1] = hint_cal_t{};
+			// a regi jatekos fuggoben levo lovesei se keruljenek at az ujhoz
+			const auto idx = r->m_index;
+			for (auto* q : { &resolver::shots, &resolver::current_shots, &resolver::unapproved_shots })
+				q->erase(std::remove_if(q->begin(), q->end(), [idx](const resolver::shot_t& sh) { return sh.enemy_index == idx; }), q->end());
+			t.xuid = xuid;
+		}
+		else if (t.last_tick && now - t.last_tick > time_to_ticks(3.f)) { t = track_t{}; t.xuid = xuid; }   // halal / ujraszuletes / dormant utan tiszta lap
 		t.last_tick = now;
+		++t.rec_n;
 
-		const bool standing = (r->m_flags & FL_ONGROUND) && r->m_layers[6].m_flWeight == 0.f && r->m_layers[6].m_flPlaybackRate < 0.000001f;
+		// DEFENSIVE: az ellenfel tickbase-shiftelt (a simtime visszalepett / ismetlodott) -> az animacio es a szog ilyenkor nem hiteles.
+		// Nincs meres / hold / tanulas, a hitscan safe pontot kap, a slot iranya valtozatlan. A miss sem szamit resolver-missnek.
+		if (r->m_tickbase_shift)
+		{
+			r->m_measured = false;
+			t.dec[now & 63] = decision_t{ now, HOW_NONE, 100, 0, WHY_DEFENSIVE, JIT_NONE };
+			return;
+		}
+
+		const bool standing = (r->m_flags & FL_ONGROUND) && (r->m_velocity.Length2D() < 10.f || (r->m_layers[6].m_flWeight == 0.f && r->m_layers[6].m_flPlaybackRate < 0.000001f));   // megallas utan a 6-os layer sulya meg lecseng: a sebesseg donti el
 		signal_t s = r->m_lagamt > 1 ? fuse(r, standing) : signal_t{ -1, 1.f, 0.f, false, HOW_NONE, WHY_NOCHOKE };   // lag 1: nincs choke, a szimulalt iranyok egyformak
+		// JITTER: az eros meresekbol oldal-szegmenseket epitunk; felismert jitternel nincs hold / prior / gyujtes / yaw-trend
+		// (ezek jitternel 50%-ban a rossz oldalt adnak), csak a mert oldal vagy az igazolt periodusbol szamolt fazis szamit.
+		if (!r->m_shot && s.dir > 0 && s.strong)
+		{
+			const auto pre = jit_eval(t, now);   // mit josolt volna a minta erre a rekordra? (validalas)
+			if (pre.kind != JIT_NONE && pre.side > 0) (pre.side == s.dir ? jp_ok : jp_bad)[pre.kind]++;
+		}
+		if (!r->m_shot && s.dir >= 0 && s.strong) jit_note(t, s.dir, now);
+		const auto jit = r->m_shot ? jitter_t{} : jit_eval(t, now);
 		// TOBBSZORI SZAMOLAS: a rekordok bizonyitekat modonkent osszegyujtjuk (0,4 mp felezesi ido). Az egyes gyenge jelek egyenkent keveset
 		// mondanak, de ha ugyanarra az iranyra mutatnak, az mar mereskent szamit. A lovesi rekordokat nem gyujtjuk.
-		if (!r->m_shot)
+		if (!r->m_shot && jit.kind != JIT_NONE)
+			for (auto& a : t.ev) for (auto& x : a) x = 0.f;
+		if (!r->m_shot && jit.kind == JIT_NONE)
 		{
 			const int md = static_cast<int>(log->m_current_mode) & 1;
 			if (t.ev_tick && now > t.ev_tick)
 			{
-				const float f = std::exp2(-static_cast<float>(now - t.ev_tick) / static_cast<float>(std::max(1, static_cast<int>(time_to_ticks(.4f)))));
+				const float f = std::exp2(-static_cast<float>(now - t.ev_tick) / (64.f * .4f));
 				for (auto& a : t.ev) for (auto& x : a) x *= f;
 			}
 			t.ev_tick = now;
@@ -250,7 +362,7 @@ namespace
 		}
 		const bool measured = s.dir >= 0;
 		r->m_measured = measured;
-		t.dec[now & 63] = decision_t{ now, s.how, static_cast<int>(s.err * 100.f), static_cast<int>(s.margin * 100.f), measured ? WHY_OK : s.why };
+		t.dec[now & 63] = decision_t{ now, s.how, static_cast<int>(s.err * 100.f), static_cast<int>(s.margin * 100.f), measured ? WHY_OK : s.why, jit.kind };
 
 		// LOVESI rekord (az ellenfel lott): kulon shot-slot, csak mert iranyt irunk bele, kulonben marad a brute
 		if (r->m_shot)
@@ -273,28 +385,33 @@ namespace
 		t.have_prev_eye = true;
 		if (measured && s.strong && s.dir > 0)   // zero (0) nem oldal; min (1) = -1, max (2) = +1
 			for (int k = 0; k < 2; ++k)
-				if (hs[k]) g_hint[k].learn(hs[k], s.dir == 2 ? 1 : -1);
+				if (hs[k]) { hints[r->m_index][k].learn(hs[k], s.dir == 2 ? 1 : -1); g_hint[k].learn(hs[k], s.dir == 2 ? 1 : -1); }
 
 		const int st = stance_of(*r);
 		auto& sts = stats[r->m_index];
 		sts.age(now);
-		if (measured && s.strong) sts.w[st][s.dir] += 1.f;   // az eros meres is tapasztalat
+		if (measured && s.strong) sts.w[st][s.dir] += .15f;   // az eros meres is tapasztalat, de keves: egy folyamatos meres rekordonkent ne hizza fel (onerosito) a tapasztalatot
 
-		if (now < t.distrust_until) { t.dec[now & 63].why = WHY_DISTRUST; return; }    // 3 egymas utani miss: a brute dolgozik
+		if (now < t.distrust_until) { t.dec[now & 63].why = WHY_DISTRUST; r->m_measured = false; return; }   // az irany a brute-e, nem a merese: a hitscan safe pontot kapjon    // 3 egymas utani miss: a brute dolgozik
 
 		// nincs meres: bizonyitottan megbizhato yaw-trend jel (az ugras iranya elsobbseggel), kulonben a legutobbi meres 1 mp-ig (levegoben 2 mp-ig: ott nincs meres, az oldal viszont ugraskor nem valtozik)
-		if (!measured)
+		if (!measured && jit.kind == JIT_NONE)
 			for (int k = 0; k < 2 && s.dir < 0; ++k)
-				if (hs[k] && g_hint[k].usable())
+				if (hs[k] && hint_for(r->m_index, k).usable())
 				{
-					s.dir = hs[k] * g_hint[k].mapping() > 0 ? 2 : 1;
-					t.dec[now & 63] = decision_t{ now, HOW_HINT, static_cast<int>((1.f - g_hint[k].reliability()) * 100.f), 0, WHY_OK };
+					s.dir = hs[k] * hint_for(r->m_index, k).mapping() > 0 ? 2 : 1;
+					t.dec[now & 63] = decision_t{ now, HOW_HINT, static_cast<int>((1.f - hint_for(r->m_index, k).reliability()) * 100.f), 0, WHY_OK };
 				}
-		if (measured) { t.hold_dir = s.dir; t.hold_tick = now; t.hold_mode = static_cast<int>(log->m_current_mode); }
-		else if (s.dir < 0 && t.hold_dir >= 0 && t.hold_mode == static_cast<int>(log->m_current_mode) && now - t.hold_tick >= 0 && now - t.hold_tick < time_to_ticks((r->m_flags & FL_ONGROUND) ? 1.f : 2.f)) { s.dir = t.hold_dir; t.dec[now & 63].how = HOW_HOLD; t.dec[now & 63].why = WHY_OK; }
+		if (!measured && jit.kind != JIT_NONE)
+		{
+			t.dec[now & 63].why = WHY_JITTER;   // nincs meres: hold / prior helyett csak az igazolt fazis (vagy semmi -> safe pont)
+			if (jit.side > 0) { s.dir = jit.side; t.dec[now & 63].how = HOW_JIT; t.dec[now & 63].why = WHY_OK; }
+		}
+		if (measured) { t.hold_dir = s.dir; t.hold_tick = now; t.hold_mode = static_cast<int>(log->m_current_mode); t.hold_eye = r->m_eye_angles.y; }
+		else if (s.dir < 0 && jit.kind == JIT_NONE && t.hold_dir >= 0 && t.hold_mode == static_cast<int>(log->m_current_mode) && now - t.hold_tick >= 0 && now - t.hold_tick < time_to_ticks(hold_seconds(*r, t.hold_eye))) { s.dir = t.hold_dir; t.dec[now & 63].how = HOW_HOLD; t.dec[now & 63].why = WHY_OK; }
 
 		// vegso tartalek: a tapasztalat (ebben az allapotban melyik irany talalt / melyik nem)
-		if (s.dir < 0)
+		if (s.dir < 0 && jit.kind == JIT_NONE)
 		{
 			float post = 0.f;
 			const int b = sts.best(st, post);
@@ -316,17 +433,17 @@ namespace
 		// miss utan 3 mp-ig ne valasszuk ujra azt, amivel mellementunk / ami a brute blacklistjen van (eros meres kivetel)
 		auto& slot = log->m_mode[log->m_current_mode].m_side[log->m_current_side];
 		auto dir = CAND[s.dir];
-		// ROLL: a layer az oldalt (min / max) adja meg, a roll-csalad (min_min / max_max, extra) viszont nem merheto -> azt a brute dontotte el.
-		// Ha a slot jelenleg roll-iranyon all, a mert oldal ugyanazon roll-csaladban marad (kulonben a mert iranyunk felulirna a brute roll valasztasat).
+		// ROLL: a layer az oldalt (min / max) adja meg, a roll elojelet (+50 / -50 fok) viszont nem lehet merni -> azt a brute dontotte el.
+		// A 4 roll irany: min_min (+50), min_extra (-50), max_max (-50), max_extra (+50). Ha a slot jelenleg roll-iranyon all, a mert oldal
+		// ugyanazzal a roll-elojellel marad (kulonben a mert iranyunk felulirna a brute roll valasztasat).
 		if (!three_way_only() && s.dir > 0)
 		{
 			const auto cur = slot.m_current_dir;
-			const bool roll_min = cur == resolver_direction::resolver_min_min || cur == resolver_direction::resolver_min_extra;
-			const bool roll_max = cur == resolver_direction::resolver_max_max || cur == resolver_direction::resolver_max_extra;
-			if (roll_min || roll_max)
+			const bool is_roll = cur == resolver_direction::resolver_min_min || cur == resolver_direction::resolver_max_max || cur == resolver_direction::resolver_min_extra || cur == resolver_direction::resolver_max_extra;
+			if (is_roll)
 			{
-				const bool extra = cur == resolver_direction::resolver_min_extra || cur == resolver_direction::resolver_max_extra;
-				const auto rd = s.dir == 1 ? (extra ? resolver_direction::resolver_min_extra : resolver_direction::resolver_min_min) : (extra ? resolver_direction::resolver_max_extra : resolver_direction::resolver_max_max);
+				const bool plus = lag_record_t::get_resolver_roll(cur) > 0.f;
+				const auto rd = s.dir == 1 ? (plus ? resolver_direction::resolver_min_min : resolver_direction::resolver_min_extra) : (plus ? resolver_direction::resolver_max_extra : resolver_direction::resolver_max_max);
 				if (!slot.m_blacklist[rd])   // a mar mellelott roll-irany nem kerul vissza
 					dir = rd;
 			}
@@ -334,6 +451,7 @@ namespace
 		if (!(measured && s.strong) && now - t.miss_tick < time_to_ticks(3.f) && ((t.miss_dir >= 0 && static_cast<int>(dir) == t.miss_dir) || slot.m_blacklist[dir]))
 		{
 			t.dec[now & 63].why = WHY_VETO;   // a mert irany a legutobbi miss / blacklist miatt nem kerult be
+			r->m_measured = false;              // a slot masik (brute) iranyt tart: nem mert dontes
 			return;
 		}
 		slot.m_current_dir = dir;
@@ -378,7 +496,18 @@ namespace
 		case HOW_PRIOR: return _w("prior");
 		case HOW_HOLD:  return _w("hold");
 		case HOW_ACC:   return _w("accum");
+		case HOW_JIT:   return _w("jitter");
 		default:        return _w("none");
+		}
+	}
+
+	std::string jit_name(const int kind)
+	{
+		switch (kind)
+		{
+		case JIT_FAST: return _w("fast");
+		case JIT_SLOW: return _w("slow");
+		default:       return _w("none");
 		}
 	}
 
@@ -395,6 +524,8 @@ namespace
 		case WHY_NOEVENT:  return _w("noevent");
 		case WHY_VETO:     return _w("veto");
 		case WHY_DISTRUST: return _w("distrust");
+		case WHY_DEFENSIVE: return _w("defensive");
+		case WHY_JITTER:   return _w("jitter");
 		default:           return _w("ok");
 		}
 	}
@@ -434,13 +565,13 @@ float resolver::get_resolver_angle(const lag_record_t& record, resolver_directio
 	return math::normalize_float(eye_angle + (std::isfinite(offset) ? offset : 0.f));
 }
 
-// flip mod: ha a yaw 170 foknal nagyobbat ugrik (fake flick), 1.1 mp-ig a flip-slot dolgozik
+// default <-> flip allapotgep (eredeti): az eye yaw ugrasa modot valt, 1.1 mp utan vissza default-ra
 void resolver::yaw_resolve(const lag_record_t* record, const lag_record_t* previous)
 {
 	if (!record || record->m_shot || (previous && previous->m_shot))
 		return;
 	auto& log = player_log::get_log(record->m_index);
-	// az eredeti default <-> flip allapotgep: +-30 fokos eye-yaw ugras (vagy >170) vált modot, 1.1 mp utan vissza default-ra
+	// az eredeti default <-> flip allapotgep: +-30 fokos eye-yaw ugras (vagy >170) valt modot, 1.1 mp utan vissza default-ra
 	const auto delta = !previous ? 0.f : math::normalize_float(record->m_eye_angles.y - previous->m_eye_angles.y);
 	const auto use_nonflip = delta < -30.f;
 	const auto use_flip = delta > 30.f;
@@ -492,28 +623,40 @@ void resolver::post_animate(C_CSPlayer* player, lag_record_t* record)
 namespace
 {
 	// Osszesito (ugyanaz, mint az eredeti-alap verzioban): minden 10. lovesnel hit / resolver miss / egyeb miss
-	int stat_hit = 0, stat_resolver_miss = 0, stat_lc_miss = 0, stat_other_miss = 0;
+	int stat_hit = 0, stat_resolver_miss = 0, stat_other_miss = 0;
+	int pair_fire_nomatch = 0, pair_hurt_nomatch = 0, pair_stale = 0;   // parositasi anomaliak (a kezi lovesek is ide szamitanak)
+	int impact_tick = 0, impact_count = 0;   // bullet_impact csoportositas (azonos tickben erkezo becsapodasok = egy lovedek)
+	// a dontes fajtajanak (by) es a jitternek az eredmenye, a program indulasa ota (nem nullazodik): ebbol lehet a kuszobeket validalni
+	int how_hit[HOW_JIT + 1] = {}, how_miss[HOW_JIT + 1] = {}, jit_hit[3] = {}, jit_miss[3] = {};
+	void stat_how(const bool hit, const int how, const int jit)
+	{
+		(hit ? how_hit : how_miss)[std::clamp(how, 0, static_cast<int>(HOW_JIT))]++;
+		(hit ? jit_hit : jit_miss)[std::clamp(jit, 0, 2)]++;
+	}
 
 	void stat_report()
 	{
-		if (stat_hit + stat_resolver_miss + stat_lc_miss + stat_other_miss < 10)
+		if (stat_hit + stat_resolver_miss + stat_other_miss < 10)
 			return;
 		interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), xorstr_("[fatality] "));
-		util::print_dev_console(true, Color(255, 255, 255, 255), xorstr_("[stat] hit %d, resolver miss %d, lag comp miss %d, other miss %d\n"), stat_hit, stat_resolver_miss, stat_lc_miss, stat_other_miss);
-		stat_hit = stat_resolver_miss = stat_lc_miss = stat_other_miss = 0;
-	}
-
-	// A sugar a rekordon talalt volna, megsem sebzett, ES a rekord tickbase shiftelt (defensive) vagy breaking lc volt: a szerver a lag
-	// compensationnel nem ezt a rekordot tesztelte (a visszafele ugro simtime torli a tortenetet), tehat nem az irany volt rossz.
-	bool lc_miss(const resolver::shot_t& s)
-	{
-		return !s.hurt && s.hit && (s.record.m_tickbase_shift || s.record.m_shot_info.breaking_lc);
-	}
-
-	// safe pontra lott loves (mindharom / minden iranyra talal): a talalat / miss nem mond semmit az iranyrol
-	bool says_direction(const resolver::shot_t& s)
-	{
-		return s.safety < penetration::safety_no_roll;
+		util::print_dev_console(true, Color(255, 255, 255, 255), xorstr_("[stat] hit %d, resolver miss %d, other miss %d\n"), stat_hit, stat_resolver_miss, stat_other_miss);
+		stat_hit = stat_resolver_miss = stat_other_miss = 0;
+		std::string line;
+		for (int h = 1; h <= HOW_JIT; ++h)
+		{
+			if (!how_hit[h] && !how_miss[h]) continue;
+			_u(nm, how_name(h));
+			line += nm + " " + std::to_string(how_hit[h]) + "/" + std::to_string(how_miss[h]) + "  ";
+		}
+		for (int j = 0; j < 3; ++j)
+		{
+			_u(jn, jit_name(j));
+			line += "jit-" + jn + " " + std::to_string(jit_hit[j]) + "/" + std::to_string(jit_miss[j]) + "  ";
+		}
+		interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), xorstr_("[fatality] "));
+		util::print_dev_console(true, Color(255, 255, 255, 255), xorstr_("[stat] by (hit/miss): %s\n"), line.c_str());
+		interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), xorstr_("[fatality] "));
+		util::print_dev_console(true, Color(255, 255, 255, 255), xorstr_("[stat] jitter-pred ok/bad: fast %d/%d slow %d/%d | pairing: fire-unmatched %d, hurt-unmatched %d, stale-shots %d\n"), jp_ok[JIT_FAST], jp_bad[JIT_FAST], jp_ok[JIT_SLOW], jp_bad[JIT_SLOW], pair_fire_nomatch, pair_hurt_nomatch, pair_stale);
 	}
 }
 
@@ -551,32 +694,29 @@ void resolver::calc_missed_shots(shot_t* shot)
 		log->m_shots = 0;
 		log->m_unknown_misses = 0;
 		t.consecutive_misses = 0;
-		t.lc_misses = 0;
-		if (says_direction(*shot))
-			stats_credit(shot->enemy_index, shot->record, true, shot->hitinfo.hitgroup == HITGROUP_HEAD ? 1.f : .5f, server_tick);   // fejtalalat erosebb bizonyitek
+		stats_credit(shot->enemy_index, shot->record, true, shot->hitinfo.hitgroup == HITGROUP_HEAD ? 1.f : .5f, server_tick);   // fejtalalat erosebb bizonyitek
 		_(fatality_h, "FATALITY ");
-		_(hit_fmt, "resolver hit (dir %s, by %s, err %d/%d, why %s, lag %d, spd %d, hg %d, duck %d, side %d)\n");
-		_u(dir_text, resolver_dir_name(shot->record.m_shot_dir));
+		_(hit_fmt, "resolver hit (dir %s, by %s, err %d/%d, why %s, lag %d, spd %d, hg %d, duck %d, side %d, jit %s)\n");
+		_u(dir_text, resolver_dir_name(shot->record.m_setup_dir));
 		_u(by_text, how_name(have_dec ? dec.how : HOW_NONE));
 		_u(why_text, why_name(have_dec ? dec.why : WHY_OK));
+		_u(jit_text, jit_name(have_dec ? dec.jit : JIT_NONE));
 		interfaces::cvar()->ConsoleColorPrintf(Color(90, 235, 90, 255), fatality_h.c_str());
 		// hg: 1 fej, 2 mell, 3 has, 4-5 kar, 6-7 lab
-		util::print_dev_console(true, Color(255, 255, 255, 255), hit_fmt.c_str(), dir_text.c_str(), by_text.c_str(), have_dec ? dec.err : -1, have_dec ? dec.margin : -1, why_text.c_str(), shot->record.m_lagamt, static_cast<int>(shot->record.m_velocity.Length2D()), static_cast<int>(shot->hitinfo.hitgroup), static_cast<int>(shot->record.m_duckamt * 100.f), static_cast<int>(shot->record.m_resolver_side));
+		util::print_dev_console(true, Color(255, 255, 255, 255), hit_fmt.c_str(), dir_text.c_str(), by_text.c_str(), have_dec ? dec.err : -1, have_dec ? dec.margin : -1, why_text.c_str(), shot->record.m_lagamt, static_cast<int>(shot->record.m_velocity.Length2D()), static_cast<int>(shot->hitinfo.hitgroup), static_cast<int>(shot->record.m_duckamt * 100.f), static_cast<int>(shot->record.m_resolver_side), jit_text.c_str());
 		++stat_hit;
+		if (have_dec) stat_how(true, dec.how, dec.jit);
 		stat_report();
 		return;
 	}
-	if (lc_miss(*shot))
+	if (shot->hit && player && player->get_alive() && shot->record.m_tickbase_shift)
 	{
-		log->m_shots++;   // a safety / baim eszkalacio defensive ellen is segit, a tanulas viszont nem kapja meg
-		_(fatality_lc, "FATALITY ");
-		_(lc_fmt, "miss due to lag compensation (%s, lag %d, spd %d, bt %d)\n");
-		_(lc_shift, "tickbase shift");
-		_(lc_break, "breaking lc");
-		interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), fatality_lc.c_str());
-		util::print_dev_console(true, Color(255, 255, 255, 255), lc_fmt.c_str(), shot->record.m_tickbase_shift ? lc_shift.c_str() : lc_break.c_str(),
-			shot->record.m_lagamt, static_cast<int>(shot->record.m_velocity.Length2D()), shot->record.m_shot_info.backtrack_ticks);
-		++stat_lc_miss;
+		// defensive (tickbase-shiftelt) rekord: a miss nem az irany hibaja, nem buntetjuk a resolvert
+		++stat_other_miss;
+		_(fatality_d, "FATALITY ");
+		_(def_fmt, "miss due to defensive record (lag %d, spd %d)\n");
+		interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), fatality_d.c_str());
+		util::print_dev_console(true, Color(255, 255, 255, 255), def_fmt.c_str(), shot->record.m_lagamt, static_cast<int>(shot->record.m_velocity.Length2D()));
 		stat_report();
 		return;
 	}
@@ -585,26 +725,28 @@ void resolver::calc_missed_shots(shot_t* shot)
 		if (shot->record.m_unknown)
 			log->m_unknown_misses++;
 		log->m_shots++;
-		t.miss_dir = static_cast<int>(shot->record.m_shot_dir);
+		t.miss_dir = static_cast<int>(shot->record.m_setup_dir);
 		t.miss_tick = server_tick;
 		for (auto& a : t.ev) for (auto& x : a) x = 0.f;   // miss: a gyujtott bizonyitek ervenytelen, ujrakezdjuk
-		if (!shot->record.m_unknown && says_direction(*shot)) stats_credit(shot->enemy_index, shot->record, false, 1.f, server_tick);   // ismeretlen simtime / safe pont: a miss nem biztos, hogy az iranyon mult
+		if (!shot->record.m_unknown) stats_credit(shot->enemy_index, shot->record, false, 1.f, server_tick);   // ismeretlen simtime: a miss nem biztos, hogy az iranyon mult
 
 		// resolver miss: a loves eltalalta a hitboxot, de nem sebzett -> rossz szog / rossz irany
 		_(fatality_r, "FATALITY ");
-		_(miss_fmt, "miss due to resolver (dir %s, mode %s, shots %d, by %s, err %d/%d, why %s, lag %d, spd %d, duck %d, side %d)\n");
-		_(miss_unknown_fmt, "miss due to resolver (dir %s, mode %s, shots %d, by %s, err %d/%d, why %s, lag %d, spd %d, duck %d, side %d, unknown simtime)\n");
+		_(miss_fmt, "miss due to resolver (dir %s, mode %s, shots %d, by %s, err %d/%d, why %s, lag %d, spd %d, duck %d, side %d, jit %s)\n");
+		_(miss_unknown_fmt, "miss due to resolver (dir %s, mode %s, shots %d, by %s, err %d/%d, why %s, lag %d, spd %d, duck %d, side %d, jit %s, unknown simtime)\n");
 		// a _w() titkositott szoveget ad vissza: _u()-val kell visszafejteni
-		_u(dir_text, resolver_dir_name(shot->record.m_shot_dir));
+		_u(dir_text, resolver_dir_name(shot->record.m_setup_dir));
 		_u(mode_text, resolver_mode_name(shot->record.m_resolver_mode));
 		_u(by_text, how_name(have_dec ? dec.how : HOW_NONE));
 		_u(why_text, why_name(have_dec ? dec.why : WHY_OK));
+		_u(jit_text, jit_name(have_dec ? dec.jit : JIT_NONE));
 		interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), fatality_r.c_str());
 		util::print_dev_console(true, Color(255, 255, 255, 255), shot->record.m_unknown ? miss_unknown_fmt.c_str() : miss_fmt.c_str(),
-			dir_text.c_str(), mode_text.c_str(), log->m_shots, by_text.c_str(), have_dec ? dec.err : -1, have_dec ? dec.margin : -1, why_text.c_str(), shot->record.m_lagamt, static_cast<int>(shot->record.m_velocity.Length2D()), static_cast<int>(shot->record.m_duckamt * 100.f), static_cast<int>(shot->record.m_resolver_side));
+			dir_text.c_str(), mode_text.c_str(), log->m_shots, by_text.c_str(), have_dec ? dec.err : -1, have_dec ? dec.margin : -1, why_text.c_str(), shot->record.m_lagamt, static_cast<int>(shot->record.m_velocity.Length2D()), static_cast<int>(shot->record.m_duckamt * 100.f), static_cast<int>(shot->record.m_resolver_side), jit_text.c_str());
 	}
 	if (shot->hit)
 	{
+		if (have_dec) stat_how(false, dec.how, dec.jit);
 		++stat_resolver_miss;
 		stat_report();
 		return;
@@ -632,7 +774,7 @@ void resolver::calc_missed_shots(shot_t* shot)
 //  - talalat (nem "legit" celpontnal): a blacklistre kerul minden irany, amelyik nem ugyanazt a hitgroup-ot adta; a legkozelebbi marad
 void resolver::get_brute_angle(shot_t* shot)
 {
-	if (!local_player || !local_player->get_alive() || !local_weapon || shot->record.m_dormant)
+	if (!local_player || !local_player->get_alive() || !local_weapon || shot->record.m_dormant || shot->record.m_tickbase_shift)   // defensive rekord: nincs brute / blacklist
 		return;
 	const auto player = globals::get_player(shot->enemy_index);
 	if (!player || !player->get_alive())
@@ -646,14 +788,7 @@ void resolver::get_brute_angle(shot_t* shot)
 
 	const auto log = &player_log::get_log(shot->enemy_index);
 	auto& t = track_of(shot->enemy_index);
-	// lag comp miss: az elsot nem brute-oljuk (a sugar a szerver altal nem tesztelt rekordon ment, a tiltas a jo iranyt is kivenne);
-	// a masodik egymas utani mar igen, kulonben egy mindig defensive-ezo ellenfelen a rossz oldal orokre megmaradna
-	const auto lc = lc_miss(*shot);
-	if (lc && ++t.lc_misses < 2)
-		return;
-	if (lc)
-		t.lc_misses = 0;
-	if (!lc && !shot->hurt && shot->hit && ++t.consecutive_misses >= 3)   // 3 egymas utani miss: 3 mp-ig csak a brute dolgozik
+	if (!shot->hurt && shot->hit && ++t.consecutive_misses >= 3)   // 3 egymas utani miss: 3 mp-ig csak a brute dolgozik
 	{
 		t.distrust_until = (interfaces::client_state() ? interfaces::client_state()->get_last_server_tick() : 0) + time_to_ticks(3.f);
 		t.consecutive_misses = 0;
@@ -814,6 +949,10 @@ bool resolver::extrapolate_record(int ticks, lag_record_t& outrecord, const bool
 		return true;
 	}
 	const auto player = globals::get_player(outrecord.m_index);
+	if (!player || !player->get_alive() || !player->get_anim_state())
+		return false;
+	if (simple && player_log::get_log(outrecord.m_index).record.empty())   // a log.record.back() ures logon nem ervenyes
+		return false;
 	const auto backup_lby = player->get_lby();
 	const auto backup_layers = player->get_anim_layers();
 	const auto backup_state = *player->get_anim_state();
@@ -825,6 +964,8 @@ bool resolver::extrapolate_record(int ticks, lag_record_t& outrecord, const bool
 	const auto backup_move_type = player->get_move_type();
 	const auto backup_velocity = player->get_velocity();
 	const auto backup_ducking = player->get_ducking();
+	const auto backup_ducked = player->get_ducked();       // a szimulacio ezeket is irja
+	const auto backup_duck_amt = player->get_duck_amt();
 	outrecord.m_velocity = outrecord.m_calculated_velocity;
 	player->get_velocity().z = outrecord.m_calculated_velocity.z;
 	auto new_previous = std::make_unique<lag_record_t>();
@@ -925,6 +1066,8 @@ bool resolver::extrapolate_record(int ticks, lag_record_t& outrecord, const bool
 		player->get_move_type() = backup_move_type;
 		player->get_velocity() = backup_velocity;
 		player->get_ducking() = backup_ducking;
+		player->get_ducked() = backup_ducked;
+		player->get_duck_amt() = backup_duck_amt;
 		return true;
 	}
 	new_previous->m_velocity = outrecord.m_calculated_velocity;
@@ -966,6 +1109,8 @@ void resolver::wall_detect(lag_record_t* record)
 	if (!weapon || !weapon->is_gun())
 		return;
 	const auto player = globals::get_player(record->m_index);
+	if (!player)
+		return;
 	const auto hdr = player->get_model_ptr();
 	if (!hdr)
 		return;
@@ -1020,7 +1165,12 @@ void resolver::wall_detect(lag_record_t* record)
 	{
 		goal_dir = res == 1 ? 1 : 2;
 	}
-	else if (const auto res = compare(local_pos_left, local_pos_right, enemy_pos_right, enemy_pos_left); res && !compare(eye_pos, eye_pos, res == 1 ? enemy_pos_left : enemy_pos_right, enemy_pos_right, true))
+	// keresztezett ag: a bal oldali sugar celja itt az enemy_pos_right, a jobbe az enemy_pos_left -> az ellenorzo sugar a BLOKKOLT cel fele megy
+	// (az elozo ag fordito: res == 1 ? enemy_pos_left : enemy_pos_right). Visszaallitas: WALL_DETECT_CROSS_FIX 0
+#ifndef WALL_DETECT_CROSS_FIX
+#define WALL_DETECT_CROSS_FIX 1
+#endif
+	else if (const auto res = compare(local_pos_left, local_pos_right, enemy_pos_right, enemy_pos_left); res && !compare(eye_pos, eye_pos, WALL_DETECT_CROSS_FIX ? (res == 1 ? enemy_pos_right : enemy_pos_left) : (res == 1 ? enemy_pos_left : enemy_pos_right), enemy_pos_right, true))
 	{
 		goal_dir = res == 1 ? 1 : 2;
 	}
@@ -1094,6 +1244,7 @@ void resolver::update_missed_shots(const ClientFrameStage_t& stage)
 		const auto shot = *it;
 		if (shot.tick + time_to_ticks(1.f) < interfaces::globals()->tickcount || shot.tick - 10 > interfaces::globals()->tickcount)
 		{
+			++pair_stale;   // soha el nem sult / nem parositott lovedek
 			it = shots.erase(it);
 		}
 		else
@@ -1130,9 +1281,14 @@ void resolver::hurt_listener(IGameEvent* game_event, record_shot_info_t& shot_in
 	if (!player || !player->is_enemy())
 		return;
 	if (unapproved_shots.empty())
-		return;
-	for (auto& shot : unapproved_shots)
 	{
+		++pair_hurt_nomatch;
+		return;
+	}
+	// a player_hurt a sajat bullet_impact-ja UTAN jon: a legutobbi, meg nem sebzo lovest parositjuk (egy korabbi, mellement lovest nem)
+	for (auto it = unapproved_shots.rbegin(); it != unapproved_shots.rend(); ++it)
+	{
+		auto& shot = *it;
 		if (!shot.hurt && shot.enemy_index == victim)
 		{
 			shot.hurt = true;
@@ -1143,16 +1299,17 @@ void resolver::hurt_listener(IGameEvent* game_event, record_shot_info_t& shot_in
 			return;
 		}
 	}
+	++pair_hurt_nomatch;   // nem talalt lovest ehhez a sebzeshez
 }
 
 resolver::shot_t* resolver::closest_shot(int tickcount)
 {
+	// A varhato lovesi tickhez legkozelebbi lovest valasztjuk; egyenlo tavolsagnal (+-1 tick) a legregebbit (FIFO: gyors egymas utani
+	// lovesek - pl. doubletap - sorrendje igy megmarad). Egy elavult, soha el nem sult lovest igy nem az uj esemeny kapja meg.
 	shot_t* closest_shot = nullptr;
 	for (auto& shot : shots)
-	{
-		closest_shot = &shot;
-		break;
-	}
+		if (std::abs(shot.tick - tickcount) <= time_to_ticks(1.f) && (!closest_shot || std::abs(shot.tick - tickcount) < std::abs(closest_shot->tick - tickcount) - 1))   // csak ervenyes idoablakon belul
+			closest_shot = &shot;
 	return closest_shot;
 }
 
@@ -1164,20 +1321,23 @@ bool resolver::record_shot(IGameEvent* game_event)
 		return false;
 	const auto shot = closest_shot(interfaces::globals()->tickcount - time_to_ticks(interfaces::engine()->GetNetChannelInfo()->GetLatency(FLOW_OUTGOING)));
 	if (!shot)
+	{
+		++pair_fire_nomatch;
 		return false;
+	}
 	current_shots.push_front(*shot);
-	shots.pop_front();
+	// a kivalasztott lovest toroljuk (nem feltetlenul az elso; a deque nem folytonos, ezert iteratorral keressuk)
+	shots.erase(std::find_if(shots.begin(), shots.end(), [&](const shot_t& s) { return &s == shot; }));
 	current_hitposes.clear();
 	return true;
 }
 
 void resolver::listener(IGameEvent* game_event)
 {
-	static auto last_tickcount = 0;
 	if (!strcmp(game_event->GetName(), "weapon_fire"))
 	{
 		if (record_shot(game_event))
-			last_tickcount = 0;
+			impact_tick = impact_count = 0;   // uj lovesi csoport
 		return;
 	}
 	if (current_shots.empty())
@@ -1188,20 +1348,19 @@ void resolver::listener(IGameEvent* game_event)
 		return;
 	const Vector pos(game_event->GetFloat("x"), game_event->GetFloat("y"), game_event->GetFloat("z"));
 	const auto shot = &current_shots[0];
-	static auto counter = 0;
-	if (last_tickcount == interfaces::globals()->tickcount)
-		counter++;
+	if (impact_tick == interfaces::globals()->tickcount)
+		impact_count++;
 	else
 	{
 		current_hitposes.clear();
-		counter = 0;
+		impact_count = 0;
 	}
-	if (counter && !unapproved_shots.empty())
-		unapproved_shots.pop_front();
+	if (impact_count && !unapproved_shots.empty())
+		unapproved_shots.pop_back();   // ugyanannak a lovesnek az elozo (azonos tickes) bejegyzese a LEGUTOLSO; a front masik loveshez tartozhat
 	current_hitposes.push_back(pos);
 	shot->hitposes = current_hitposes;
 	unapproved_shots.emplace_back(*shot);
-	last_tickcount = interfaces::globals()->tickcount;
+	impact_tick = interfaces::globals()->tickcount;
 }
 
 Vector resolver::get_closest_hitpos(const shot_t& shot, const Vector& pos)
@@ -1440,6 +1599,7 @@ void resolver::approve_shots(const ClientFrameStage_t& stage)
 	current_shots.clear();
 	unapproved_shots.clear();
 	current_hitposes.clear();
+	impact_tick = impact_count = 0;   // a csoportosito allapot a lovesek eletciklusahoz kotott
 }
 
 void resolver::set_local_info()
