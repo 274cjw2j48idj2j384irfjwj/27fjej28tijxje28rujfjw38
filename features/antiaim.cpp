@@ -1,6 +1,6 @@
 #include "../include_cheat.h"
 
-// DEFENSIVE AA: amikor a tickbase vissza van tolva (doubletap / hide shot utan), az ellenfel lagcomp-ja a regi pozicion talal, ezert abban az
+// DEFENSIVE AA (csak a yaw "random" modnal aktiv, manualis override alatt kikapcsolva): amikor a tickbase vissza van tolva (doubletap / hide shot utan), az ellenfel lagcomp-ja a regi pozicion talal, ezert abban az
 // idoablakban szabadon lehet veletlen yaw-t es pitch-et kuldeni. Kikapcsolas: komment-eld ki a kovetkezo sort.
 #define DEFENSIVE_AA 1
 // ~ablak-kezdet kiirasa a konzolra (ellenorzeshez, hogy a felismeres tenyleg jo-e). Meres utan komment-eld ki.
@@ -104,7 +104,16 @@ void antiaim::run()
 
 	auto yaw = globals::current_cmd->viewangles.y;
 	if (vars::aa.yaw->get<int>() == 3 && !is_defusing)
+	{
+#ifdef DEFENSIVE_AA
+		// "random" mod = DEFENSIVE: az alap hatra nez (erre epul a jitter, spin, freestanding stb.), a veletlen yaw / pitch csak a defensive ablakban jon
+		QAngle va_random{};
+		interfaces::engine()->GetViewAngles(va_random);
+		yaw = va_random.y + 180.f;
+#else
 		yaw = globals::random_float(-180.f, 180.f);
+#endif
+	}
 
 	if (vars::aa.yaw->get<int>() == 2)
 		yaw = 0;
@@ -152,7 +161,9 @@ void antiaim::run()
 
 #ifdef DEFENSIVE_AA
 	// defensive ablak: veletlen yaw + pitch (nospread-nel a pitch marad, az onnan mas modon van kezelve)
-	if (in_defensive_window() && !is_defusing)
+	// csak ha a yaw modnal a "random" van kivalasztva, es nincs aktiv manualis override (left / right / back)
+	const auto manual_override = vars::aa.manual->get<bool>() && freestanding::direction >= 0;
+	if (vars::aa.yaw->get<int>() == 3 && !manual_override && in_defensive_window() && !is_defusing)
 	{
 		yaw = globals::random_float(-180.f, 180.f);
 		if (!globals::nospread)

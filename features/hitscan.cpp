@@ -143,6 +143,14 @@ aimbot::aimpoint_t hitscan::hitscan_record(aimbot::target_data_t* target, lag_re
 			lethal_safety = config::current_config(weapon)->extra_safety.lethal->get<bool>() ? penetration::safety_full : config::current_config(weapon)->force_safe.lethal->get<bool>() ? penetration::safety_no_roll : penetration::safety_none;
 		}
 
+	// Van-e TELJES safe pont (minden iranyra talal es sebez)? Ezt a visszaminosites ELOTT kell tudni: korabban a has_safepoint
+	// csak a lenti ciklusban kapott erteket, itt meg mindig false volt, igy a "full" safety mindig no_roll-ra esett vissza,
+	// es az aimbot olyan pontra is lott, ami a roll iranyokon mellemegy, pedig volt teljesen biztos pont.
+	for (const auto& trace : hitbox_points)
+		for (auto i = 0; i < trace.size() && !has_safepoint; i++)
+			if (trace[i].safety == penetration::safety_full && trace[i].no_pen_damage >= 1 && trace[i].damage >= 1)
+				has_safepoint = true;
+
 	if (!has_safepoint && safety == penetration::safety_full)
 		safety = penetration::safety_no_roll;
 
