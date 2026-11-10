@@ -1,8 +1,8 @@
 -- Specter for Fatality (owners, Nov 10 2026: "build a lua like Primo and GS for fatality, no resolver, perfect AA and every visual").
 -- Written against the Fatality Lua API of the "Creating Scripts" docs (fatality.render / config / menu / callbacks / input, csgo.* types).
 -- That API has NO createmove / anti-aim hook: only the callbacks "paint", "events" and "registered_shot". So the visuals are fully done here,
--- and the anti-aim is a STATE BUILDER that drives Fatality's own anti-aim menu controls by what we are doing (stand / move / duck / air)
--- once the names of those controls are filled into AA_TARGETS below (the docs do not list them).
+-- and the anti-aim is a STATE BUILDER that drives Fatality's own anti-aim menu controls by what we are doing (stand / move / slow walk /
+-- duck / air). The control names (rage > anti-aim > angles / desync ...) come from a public Fatality anti-aim lua (MadTechnology).
 
 local Render    = fatality.render
 local Config    = fatality.config
@@ -44,8 +44,15 @@ local function checkbox(label, default)
     return item
 end
 
+local function slider(label, default, lo, hi)
+    local item = Config:add_item("Specter " .. label, default)
+    Menu:add_slider("Specter " .. label, GROUP[1], GROUP[2], GROUP[3], item, lo, hi, 1)
+    return item
+end
+
 local ui = {
     watermark  = checkbox("Watermark", true),
+    binds      = checkbox("Binds", true),
     spectators = checkbox("Spectators", true),
     hitlog     = checkbox("Hit log", true),
     stats      = checkbox("Shot stats", true),
@@ -227,53 +234,111 @@ local function draw_speed(screen, me)
     Render:text(FONT, math.floor(screen.x / 2 - size.x / 2), y - 15, text, GREY)
 end
 
-local function draw_crosshair(screen)
+local function draw_crosshair(screen, state)
     local size = Render:text_size(FONT_BOLD, NAME)
     Render:text(FONT_BOLD, math.floor(screen.x / 2 - size.x / 2), math.floor(screen.y / 2) + 24, NAME, ACCENT)
+    if state then
+        local tag = string.lower(state)
+        local tag_size = Render:text_size(FONT, tag)
+        Render:text(FONT, math.floor(screen.x / 2 - tag_size.x / 2), math.floor(screen.y / 2) + 38, tag, GREY)
+    end
 end
 
 -- ---------------------------------------------------------------- anti-aim states
--- The Fatality Lua API gives no way to write yaw / pitch / desync of a command, only to set the values of menu controls through
--- menu:get_reference(tab, subtab, group, control). Fill AA_TARGETS with the controls of Fatality's own anti-aim page (the docs do
--- not name them) and what each should hold in every state, e.g.
---   { ref = { "rage", "anti-aim", "main", "yaw add" }, kind = "int", stand = 0, move = -10, duck = 5, air = 15 }
--- (kind "int" / "float" / "bool"). With the table empty or "AA states" off nothing is written. Writes happen only when the state changes.
-local AA_TARGETS = {}
+-- The Lua API can not write the yaw / desync of a command (no createmove callback in the docs), it can only set menu controls:
+-- menu:get_reference(tab, subtab, group, control). So per state we set Fatality's own yaw add, jitter and fake amount. A control
+-- that is not found is skipped (named once in the console). Written only when the state or one of our sliders changes.
+local AA_STATES = { "stand", "move", "slow", "duck", "air" }
+local AA_LABEL  = { stand = "Stand", move = "Move", slow = "Slow walk", duck = "Duck", air = "Air" }
+local AA_DEFAULT = {
+    stand = { add = 0, jitter = 0,  fake = 100 },
+    move  = { add = 0, jitter = 20, fake = 100 },
+    slow  = { add = 0, jitter = 10, fake = -100 },
+    duck  = { add = 0, jitter = 12, fake = 100 },
+    air   = { add = 0, jitter = 30, fake = 100 },
+}
+local aa_ui = {}
+for _, state in ipairs(AA_STATES) do
+    local d = AA_DEFAULT[state]
+    aa_ui[state] = {
+        add    = slider(AA_LABEL[state] .. " yaw add", d.add, -90, 90),
+        jitter = slider(AA_LABEL[state] .. " jitter range", d.jitter, 0, 90),
+        fake   = slider(AA_LABEL[state] .. " fake amount", d.fake, -100, 100),
+    }
+end
 
-local FL_ONGROUND, FL_DUCKING = 1, 2
+local REFS = {
+    yaw_add      = { "rage", "anti-aim", "angles", "yaw add" },
+    add          = { "rage", "anti-aim", "angles", "add" },
+    jitter       = { "rage", "anti-aim", "angles", "jitter" },
+    jitter_range = { "rage", "anti-aim", "angles", "Jitter range" },
+    fake_amount  = { "rage", "anti-aim", "desync", "fake amount" },
+    slowwalk     = { "misc", "movement", "movement", "slide" },
+    doubletap    = { "rage", "aimbot", "aimbot", "double tap" },
+    hideshot     = { "rage", "aimbot", "aimbot", "hide shot" },
+    fakeduck     = { "misc", "movement", "movement", "fake duck" },
+}
+local refs = {}
+local function ref(name)
+    local found = refs[name]
+    if found == nil then
+        local path = REFS[name]
+        found = safe(Menu.get_reference, Menu, path[1], path[2], path[3], path[4]) or false
+        refs[name] = found
+        if not found then
+            safe(Cvar.print_console, Cvar, "specter: menu control not found: " .. table.concat(path, " > ") .. "\n", ACCENT)
+        end
+    end
+    return found or nil
+end
+local function ref_on(name)
+    local r = ref(name)
+    return r ~= nil and safe(r.get_bool, r) == true
+end
+
 local function aa_state(me)
     local flags = safe(me.get_var_int, me, "m_fFlags") or 0
     local v = safe(me.get_var_vector, me, "m_vecVelocity")
     local speed = v and math.sqrt((v.x or 0) ^ 2 + (v.y or 0) ^ 2) or 0
     if flags % 2 == 0 then return "air" end
-    if math.floor(flags / FL_DUCKING) % 2 == 1 then return "duck" end
-    if speed > 5 then return "move" end
+    if math.floor(flags / 2) % 2 == 1 then return "duck" end
+    if speed > 5 then return ref_on("slowwalk") and "slow" or "move" end
     return "stand"
 end
 
-local aa_last, aa_refs = nil, {}
-local function aa_apply(state)
-    for i, target in ipairs(AA_TARGETS) do
-        local ref = aa_refs[i]
-        if ref == nil then
-            ref = safe(Menu.get_reference, Menu, target.ref[1], target.ref[2], target.ref[3], target.ref[4]) or false
-            aa_refs[i] = ref
-        end
-        local value = target[state]
-        if ref and value ~= nil then
-            if target.kind == "bool" then ref:set_bool(value)
-            elseif target.kind == "float" then ref:set_float(value)
-            else ref:set_int(value) end
-        end
+local aa_now, aa_key = "stand", nil
+local function run_aa(me)
+    aa_now = aa_state(me)
+    if not on(ui.aa_states) then
+        aa_key = nil
+        return
     end
+    local cfg = aa_ui[aa_now]
+    local add, jitter, fake = cfg.add:get_int(), cfg.jitter:get_int(), cfg.fake:get_int()
+    local key = aa_now .. "|" .. add .. "|" .. jitter .. "|" .. fake
+    if key == aa_key then return end
+    aa_key = key
+    local r = ref("yaw_add");      if r then r:set_bool(add ~= 0) end
+    r = ref("add");                if r then r:set_int(add) end
+    r = ref("jitter");             if r then r:set_bool(jitter > 0) end
+    r = ref("jitter_range");       if r and jitter > 0 then r:set_int(jitter) end
+    r = ref("fake_amount");        if r then r:set_int(fake) end
 end
 
-local function run_aa(me)
-    if #AA_TARGETS == 0 or not on(ui.aa_states) then return end
-    local state = aa_state(me)
-    if state ~= aa_last then
-        aa_last = state
-        aa_apply(state)
+-- ---------------------------------------------------------------- binds (the cheat's own double tap / hide shot / fake duck / slow walk)
+local BINDS = { { "doubletap", "double tap" }, { "hideshot", "hide shots" }, { "fakeduck", "fake duck" }, { "slowwalk", "slow walk" } }
+local function draw_binds(screen)
+    local active = {}
+    for _, bind in ipairs(BINDS) do
+        if ref_on(bind[1]) then active[#active + 1] = bind[2] end
+    end
+    if #active == 0 then return end
+    local w, h = 110, 8 + 14 * (#active + 1)
+    local x, y = 10, math.floor(screen.y / 2 - h / 2)
+    panel(x, y, w, h)
+    Render:text(FONT_BOLD, x + 7, y + 5, "binds", ACCENT)
+    for i, name in ipairs(active) do
+        Render:text(FONT, x + 7, y + 5 + 14 * i, name, WHITE)
     end
 end
 
@@ -287,9 +352,10 @@ local function on_paint()
     if on(ui.hitlog) then draw_log() end
     if on(ui.stats) then draw_stats(screen) end
     if me and safe(me.is_alive, me) then
-        if on(ui.speed) then draw_speed(screen, me) end
-        if on(ui.crosshair) then draw_crosshair(screen) end
         run_aa(me)
+        if on(ui.speed) then draw_speed(screen, me) end
+        if on(ui.crosshair) then draw_crosshair(screen, AA_LABEL[aa_now]) end
+        if on(ui.binds) then draw_binds(screen) end
     end
 end
 

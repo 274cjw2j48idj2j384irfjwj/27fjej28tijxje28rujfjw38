@@ -43,7 +43,14 @@ fatality = {
     rect_filled = function() CALLS.filled = CALLS.filled + 1 end, rect = function() CALLS.rect = CALLS.rect + 1 end,
     rect_fade = function() CALLS.fade = CALLS.fade + 1 end, text = function() CALLS.text = CALLS.text + 1 end },
   config = { add_item = function(_, name, d) local v = value(d); CFG[name] = v; return v end },
-  menu = { add_checkbox = function(_, name) CHECKS[#CHECKS + 1] = name end, get_reference = function() return value(0) end },
+  menu = { add_checkbox = function(_, name) CHECKS[#CHECKS + 1] = name end, add_slider = function(_, name) SLIDERS = (SLIDERS or 0) + 1 end,
+    get_reference = function(_, a, b, c, d)
+      local k = a .. ">" .. b .. ">" .. c .. ">" .. d
+      if d == "fake amount" then return nil end   -- a control the build does not have
+      REFS_SEEN = REFS_SEEN or {}
+      REFS_SEEN[k] = REFS_SEEN[k] or value(d == "double tap" and 1 or 0)
+      return REFS_SEEN[k]
+    end },
   callbacks = { add = function(_, n, f) CBS[n] = f end },
   input = {} }
 function EVENT(name, ints)
@@ -57,7 +64,7 @@ def check(label, cond):
     print(("ok   " if cond else "FAIL ") + label)
     ok = ok and bool(cond)
 g = lua.globals()
-check("7 menu controls", len(g.CHECKS) == 7)
+check("8 checkboxes, 15 AA sliders", len(g.CHECKS) == 8 and g.SLIDERS == 15)
 lua.execute('CBS.paint()')
 check("paint draws", g.CALLS.text > 3 and g.CALLS.filled > 1)
 check("spectator found (list panel drawn)", g.CALLS.text >= 6)
@@ -70,4 +77,9 @@ check("hit log + stats draw", g.CALLS.text - before >= 5)
 lua.execute('EVENT("player_hurt", {attacker = 99, userid = 98, dmg_health = 1, hitgroup = 1})')
 lua.execute('CBS.paint()')
 check("unknown players do not error", True)
+check("AA off: nothing written", g.REFS_SEEN["rage>anti-aim>angles>Jitter range"] is None or g.REFS_SEEN["rage>anti-aim>angles>Jitter range"].v == 0)
+lua.execute('CFG["Specter AA states"].v = 1; CBS.paint()')
+check("AA on, moving: jitter 20 written, missing control skipped", g.REFS_SEEN["rage>anti-aim>angles>Jitter range"].v == 20 and g.REFS_SEEN["rage>anti-aim>angles>jitter"].v == 1)
+lua.execute('CFG["Specter Move yaw add"].v = -12; CBS.paint()')
+check("slider change is written", g.REFS_SEEN["rage>anti-aim>angles>add"].v == -12 and g.REFS_SEEN["rage>anti-aim>angles>yaw add"].v == 1)
 sys.exit(0 if ok else 1)
