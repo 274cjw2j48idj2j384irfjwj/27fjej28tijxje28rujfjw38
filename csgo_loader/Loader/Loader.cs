@@ -533,12 +533,12 @@ namespace Loader
             Add(text);
         }
 
-        // cheat.dll next to Loader.csproj is embedded in the exe (see the csproj); null when there is none
+        // fatality.dll next to Loader.csproj is embedded in the exe (see the csproj); null when there is none
         static byte[] ReadEmbeddedDll()
         {
             System.Reflection.Assembly asm = System.Reflection.Assembly.GetExecutingAssembly();
             foreach (string n in asm.GetManifestResourceNames())
-                if (n.EndsWith("cheat.dll", StringComparison.OrdinalIgnoreCase))
+                if (n.EndsWith("fatality.dll", StringComparison.OrdinalIgnoreCase))
                     using (Stream st = asm.GetManifestResourceStream(n))
                     using (MemoryStream ms = new MemoryStream())
                     {
