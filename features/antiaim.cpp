@@ -139,6 +139,20 @@ void antiaim::run()
 
 	in_flip = !in_flip;
 
+#ifdef DEFENSIVE_AA
+	// "Simple AA" tartalek jitter (owners, 2026: "improve defensive and simple aa for more unhittable"): a "random"
+	// (hatra nezo) yaw modnal, ha a felhasznalo semmilyen mas szogmodositot nem kapcsolt be (jitter / spin / at
+	// target / egy aktiv freestanding irany / kezi override), es epp NEM vagyunk a vedekezo ablakban, a szog a
+	// defensive ablakon kivul tokeletesen STATIKUS maradna (mindig pontosan sajat nezet + 180 fok) -- ez a
+	// legkonnyebben felismerheto minta egy resolvernek (egyetlen, allando oldal / body yaw). Egy kicsi,
+	// csomagonkent valtakozo (in_flip szerinti) elteritest adunk hozza, hogy sose legyen teljesen flat a szog.
+	// Nem fut, ha a felhasznalo barmi mast mar bekapcsolt (azokat nem akarjuk felulirni / megduplazni).
+	if (vars::aa.yaw->get<int>() == 3 && !is_defusing && !in_defensive_window()
+		&& !vars::aa.jitter->get<bool>() && !vars::aa.spin->get<bool>() && !vars::aa.at_target->get<bool>()
+		&& !(vars::aa.manual->get<bool>() && freestanding::direction >= 0) && real_direction == 0.f)
+		yaw += in_flip ? 4.f : -4.f;
+#endif
+
 	do_add(yaw);
 
 	auto pitch = 0.f;
@@ -185,6 +199,9 @@ void antiaim::run_on_send()
 	auto player = local_player;
 
 	const auto is_defusing = globals::current_cmd->buttons & IN_USE && check_in_defuse_range();
+
+	// ugyanaz a feltetel, mint run()-ban: manualis irany (balra / jobbra / hatra) alatt a vedekezo ablak nem ir felul
+	const auto defensive_manual_override = vars::aa.manual->get<bool>() && freestanding::direction >= 0;
 
 	prediction::run_prediction(interfaces::client_state()->lastoutgoingcommand);
 
@@ -267,6 +284,22 @@ void antiaim::run_on_send()
 
 		if (antiaim_called && should_apply_antiaim)
 			cmd->viewangles = target_angle + QAngle(0, final_add, 0);
+
+#ifdef DEFENSIVE_AA
+		// run() csak EGYSZER szamolja ki a veletlen szoget egy teljes send_command hivasra, de ez a ciklus akar
+		// 18 choke-olt commandot is egy csomagba tehet DT / hide shot alatt. Ha mindegyiket ugyanazzal a
+		// target_angle-lal irnank felul, a szerver egy hosszu, VALTOZATLAN szogsorozatot latna egy igazi
+		// veletlen helyett egy teljes csomagnyi tickre -- pont az ellenkezoje annak, amit a vedekezo ablak el
+		// akar erni (owners, 2026: "improve defensive ... for more unhittable"). Ezert minden egyes choke-olt
+		// commandnak KULON, friss veletlen szoget adunk, amig a vedekezo ablakban vagyunk.
+		if (antiaim_called && should_apply_antiaim && vars::aa.yaw->get<int>() == 3 && !defensive_manual_override && in_defensive_window() && !is_defusing)
+		{
+			globals::random_seed((cmd->command_number + i * 131) % 255);
+			cmd->viewangles.y = math::normalize_float(globals::random_float(-180.f, 180.f));
+			if (!globals::nospread)
+				cmd->viewangles.x = globals::random_float(-89.f, 89.f);
+		}
+#endif
 
 		if (Vector pos{}; should_apply_antiaim && cmd->buttons & IN_USE && check_in_defuse_range(&pos))
 		{
