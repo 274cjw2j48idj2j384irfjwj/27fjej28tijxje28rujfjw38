@@ -25,7 +25,7 @@ namespace
 	// hogyan szuletett a dontes
 	enum { HOW_NONE, HOW_MOVE, HOW_MOVE2, HOW_STAND, HOW_HINT, HOW_PRIOR, HOW_HOLD, HOW_ACC, HOW_JIT };
 	// miert nem sikerult a meres
-	enum { WHY_OK, WHY_AIR, WHY_SLOW, WHY_NOSIM, WHY_NOCHOKE, WHY_WEAK, WHY_CONFLICT, WHY_NOEVENT, WHY_VETO, WHY_DISTRUST, WHY_DEFENSIVE, WHY_JITTER };
+	enum { WHY_OK, WHY_AIR, WHY_SLOW, WHY_NOSIM, WHY_NOCHOKE, WHY_WEAK, WHY_CONFLICT, WHY_NOEVENT, WHY_VETO, WHY_DISTRUST, WHY_DEFENSIVE, WHY_JITTER, WHY_INCONSISTENT };
 	// jitter fajta: nincs / gyors (minden frissitesnel valt) / lassu (szabalyos idokozonkent valt)
 	enum { JIT_NONE, JIT_FAST, JIT_SLOW };
 
@@ -60,6 +60,7 @@ namespace
 		seg_t seg[6];                                                  // az utolso mert oldal-szegmensek (jitter felismeres), legujabb a vegen
 		int nseg = 0, rec_n = 0;                                         // szegmensek szama; rekord-szamlalo (minden frissites)
 		decision_t dec[64];                                            // a dontesek a loves-logokhoz (tick & 63)
+		int state = 0, note_tick = -100000;                              // allapot-bitek (ST_*) es az utolso allapot-naplo tickje
 	} tracks[MAX_PLAYERS + 1];
 
 	track_t& track_of(const int index) { return tracks[std::clamp(index, 0, MAX_PLAYERS)]; }
@@ -299,6 +300,65 @@ namespace
 		return j;
 	}
 
+	// REKORD-KONZISZTENCIA: egy rekordot csak akkor merunk / tanulunk belole, ha az adatai ertelmesek. A hataroknal szandekosan lazak vagyunk:
+	// csak az egyertelmuen hibas adatot (NaN / vegtelen, lehetetlen tartomany, ervenytelen ido) dobjuk el - egy hamis pozitiv a resolvert kapcsolna ki az adott rekordra.
+	enum { INC_NONFINITE = 1, INC_RANGE = 2, INC_TIME = 4 };
+	enum { ST_DEF = 1, ST_INC = 2, ST_JFAST = 4, ST_JSLOW = 8, ST_DISTRUST = 16 };
+	int rec_total = 0, rec_fault[3] = {}, rec_lag_sum = 0, rec_lag_max = 0;   // halozati / konzisztencia statisztika (a program indulasa ota)
+	void state_log(int idx, int bit, bool on);   // lejjebb van (kiiras)
+
+	template<typename R> unsigned check_consistency(const R& r)
+	{
+		unsigned f = 0;
+		const auto fin = [](const float v) { return std::isfinite(v); };
+		if (!fin(r.m_origin.x) || !fin(r.m_origin.y) || !fin(r.m_origin.z) || !fin(r.m_velocity.x) || !fin(r.m_velocity.y) || !fin(r.m_velocity.z)
+			|| !fin(r.m_eye_angles.x) || !fin(r.m_eye_angles.y) || !fin(r.m_duckamt) || !fin(r.m_simtime))
+			f |= INC_NONFINITE;
+		for (int i = 0; i < 13; ++i)
+			if (!fin(r.m_layers[i].m_flCycle) || !fin(r.m_layers[i].m_flWeight) || !fin(r.m_layers[i].m_flPlaybackRate))
+				f |= INC_NONFINITE;
+		for (int i = 0; i < 24; ++i)
+			if (!fin(r.m_poses[i]))
+				f |= INC_NONFINITE;
+		if (f)
+			return f;   // NaN-nal a tobbi osszehasonlitas ertelmetlen
+
+		if (r.m_duckamt < -.01f || r.m_duckamt > 1.01f)
+			f |= INC_RANGE;
+		if (std::abs(r.m_velocity.x) > 4000.f || std::abs(r.m_velocity.y) > 4000.f || std::abs(r.m_velocity.z) > 4000.f)
+			f |= INC_RANGE;
+		if (std::abs(r.m_origin.x) > 40000.f || std::abs(r.m_origin.y) > 40000.f || std::abs(r.m_origin.z) > 40000.f)
+			f |= INC_RANGE;
+		if (std::abs(r.m_eye_angles.x) > 360.f || std::abs(r.m_eye_angles.y) > 100000.f)
+			f |= INC_RANGE;
+		for (int i = 0; i < 13; ++i)
+		{
+			const auto& l = r.m_layers[i];
+			if (l.m_flCycle < -.01f || l.m_flCycle > 1.01f || l.m_flWeight < -.01f || l.m_flWeight > 1.01f || std::abs(l.m_flPlaybackRate) > 50.f || l.m_nSequence < 0 || l.m_nSequence > 4096)
+				f |= INC_RANGE;
+		}
+		for (int i = 0; i < 24; ++i)
+			if (std::abs(r.m_poses[i]) > 1000.f)
+				f |= INC_RANGE;
+
+		if (r.m_simtime <= 0.f || r.m_lagamt < 1 || r.m_lagamt > 64)
+			f |= INC_TIME;
+		return f;
+	}
+
+	// allapot-valtas naplo: csak a valtasnal ir ki, es legfeljebb 16 tickenkent jatekosonkent (a villogas ne spameljen)
+	inline void state_bit(track_t& t, const int idx, const int now, const int bit, const bool on)
+	{
+		if (((t.state & bit) != 0) == on)
+			return;
+		t.state = on ? (t.state | bit) : (t.state & ~bit);
+		if (now - t.note_tick >= 16 || now < t.note_tick)
+		{
+			t.note_tick = now;
+			state_log(idx, bit, on);
+		}
+	}
+
 	// Egyetlen resolver-dontes egy rekordra.
 	template<typename L> void decide(C_CSPlayer* p, lag_record_t* r, L* log)
 	{
@@ -322,6 +382,23 @@ namespace
 		t.last_tick = now;
 		++t.rec_n;
 
+		// KONZISZTENCIA: ertelmetlen adat (NaN, lehetetlen tartomany, ervenytelen ido) -> nincs meres / tanulas, safe pont, a miss nem a resolver hibaja
+		++rec_total;
+		rec_lag_sum += std::clamp(r->m_lagamt, 0, 64);
+		rec_lag_max = std::max(rec_lag_max, std::clamp(r->m_lagamt, 0, 64));
+		const unsigned inc = check_consistency(*r);
+		for (int b = 0; b < 3; ++b)
+			if (inc & (1u << b))
+				++rec_fault[b];
+		state_bit(t, r->m_index, now, ST_INC, inc != 0);
+		state_bit(t, r->m_index, now, ST_DEF, r->m_tickbase_shift);
+		if (inc)
+		{
+			r->m_measured = false;
+			t.dec[now & 63] = decision_t{ now, HOW_NONE, 100, 0, WHY_INCONSISTENT, JIT_NONE };
+			return;
+		}
+
 		// DEFENSIVE: az ellenfel tickbase-shiftelt (a simtime visszalepett / ismetlodott) -> az animacio es a szog ilyenkor nem hiteles.
 		// Nincs meres / hold / tanulas, a hitscan safe pontot kap, a slot iranya valtozatlan. A miss sem szamit resolver-missnek.
 		if (r->m_tickbase_shift)
@@ -342,6 +419,8 @@ namespace
 		}
 		if (!r->m_shot && s.dir >= 0 && s.strong) jit_note(t, s.dir, now);
 		const auto jit = r->m_shot ? jitter_t{} : jit_eval(t, now);
+		state_bit(t, r->m_index, now, ST_JFAST, jit.kind == JIT_FAST);
+		state_bit(t, r->m_index, now, ST_JSLOW, jit.kind == JIT_SLOW);
 		// TOBBSZORI SZAMOLAS: a rekordok bizonyitekat modonkent osszegyujtjuk (0,4 mp felezesi ido). Az egyes gyenge jelek egyenkent keveset
 		// mondanak, de ha ugyanarra az iranyra mutatnak, az mar mereskent szamit. A lovesi rekordokat nem gyujtjuk.
 		if (!r->m_shot && jit.kind != JIT_NONE)
@@ -405,6 +484,7 @@ namespace
 		sts.age(now);
 		if (measured && s.strong) sts.w[st][s.dir] += .15f;   // az eros meres is tapasztalat, de keves: egy folyamatos meres rekordonkent ne hizza fel (onerosito) a tapasztalatot
 
+		state_bit(t, r->m_index, now, ST_DISTRUST, now < t.distrust_until);
 		if (now < t.distrust_until) { t.dec[now & 63].why = WHY_DISTRUST; r->m_measured = false; return; }   // az irany a brute-e, nem a merese: a hitscan safe pontot kapjon    // 3 egymas utani miss: a brute dolgozik
 
 		// nincs meres: bizonyitottan megbizhato yaw-trend jel (az ugras iranya elsobbseggel), kulonben a legutobbi meres 1 mp-ig (levegoben 2 mp-ig: ott nincs meres, az oldal viszont ugraskor nem valtozik)
@@ -539,6 +619,7 @@ namespace
 		case WHY_DISTRUST: return _w("distrust");
 		case WHY_DEFENSIVE: return _w("defensive");
 		case WHY_JITTER:   return _w("jitter");
+		case WHY_INCONSISTENT: return _w("inconsistent");
 		default:           return _w("ok");
 		}
 	}
@@ -641,10 +722,22 @@ namespace
 	int impact_tick = 0, impact_count = 0;   // bullet_impact csoportositas (azonos tickben erkezo becsapodasok = egy lovedek)
 	// a dontes fajtajanak (by) es a jitternek az eredmenye, a program indulasa ota (nem nullazodik): ebbol lehet a kuszobeket validalni
 	int how_hit[HOW_JIT + 1] = {}, how_miss[HOW_JIT + 1] = {}, jit_hit[3] = {}, jit_miss[3] = {};
-	void stat_how(const bool hit, const int how, const int jit)
+	// a meres hibaja szerint (0: <5%, 1: 5-10%, 2: 10-15%, 3: >=15%) a talalat / miss: ebbol lehet az err-kuszobot hangolni
+	int err_hit[4] = {}, err_miss[4] = {};
+	void stat_how(const bool hit, const int how, const int jit, const int err = -1)
 	{
+		if (err >= 0 && (how == HOW_MOVE || how == HOW_MOVE2 || how == HOW_STAND))
+			(hit ? err_hit : err_miss)[err < 5 ? 0 : err < 10 ? 1 : err < 15 ? 2 : 3]++;
 		(hit ? how_hit : how_miss)[std::clamp(how, 0, static_cast<int>(HOW_JIT))]++;
 		(hit ? jit_hit : jit_miss)[std::clamp(jit, 0, 2)]++;
+	}
+
+	void state_log(const int idx, const int bit, const bool on)
+	{
+		_u(nm, bit == ST_DEF ? _w("defensive (tickbase shift)") : bit == ST_INC ? _w("inconsistent record") : bit == ST_JFAST ? _w("fast jitter") : bit == ST_JSLOW ? _w("slow jitter") : _w("distrust (3 misses)"));
+		_u(st, on ? _w("ON") : _w("OFF"));
+		interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), xorstr_("[fatality] "));
+		util::print_dev_console(true, Color(255, 255, 255, 255), xorstr_("[state] player %d: %s %s\n"), idx, nm.c_str(), st.c_str());
 	}
 
 	void stat_report()
@@ -654,6 +747,14 @@ namespace
 		interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), xorstr_("[fatality] "));
 		util::print_dev_console(true, Color(255, 255, 255, 255), xorstr_("[stat] hit %d, resolver miss %d, other miss %d\n"), stat_hit, stat_resolver_miss, stat_other_miss);
 		stat_hit = stat_resolver_miss = stat_other_miss = 0;
+		{
+			const auto nci = interfaces::engine()->GetNetChannelInfo();
+			const int rtt_ms = nci ? static_cast<int>((nci->GetLatency(FLOW_INCOMING) + nci->GetLatency(FLOW_OUTGOING)) * 1000.f) : -1;
+			interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), xorstr_("[fatality] "));
+			util::print_dev_console(true, Color(255, 255, 255, 255), xorstr_("[stat] records %d, inconsistent: nonfinite %d / range %d / time %d, avg lag %.1f, max lag %d, rtt %d ms\n"),
+				rec_total, rec_fault[0], rec_fault[1], rec_fault[2], rec_total ? static_cast<float>(rec_lag_sum) / rec_total : 0.f, rec_lag_max, rtt_ms);
+		}
+		aimbot_helpers::seed_report();
 		std::string line;
 		for (int h = 1; h <= HOW_JIT; ++h)
 		{
@@ -668,6 +769,8 @@ namespace
 		}
 		interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), xorstr_("[fatality] "));
 		util::print_dev_console(true, Color(255, 255, 255, 255), xorstr_("[stat] by (hit/miss): %s\n"), line.c_str());
+		interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), xorstr_("[fatality] "));
+		util::print_dev_console(true, Color(255, 255, 255, 255), xorstr_("[stat] measure error (hit/miss): <5%% %d/%d, 5-10%% %d/%d, 10-15%% %d/%d, >=15%% %d/%d\n"), err_hit[0], err_miss[0], err_hit[1], err_miss[1], err_hit[2], err_miss[2], err_hit[3], err_miss[3]);
 		interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), xorstr_("[fatality] "));
 		util::print_dev_console(true, Color(255, 255, 255, 255), xorstr_("[stat] jitter-pred ok/bad: fast %d/%d slow %d/%d | pairing: fire-unmatched %d, hurt-unmatched %d, stale-shots %d\n"), jp_ok[JIT_FAST], jp_bad[JIT_FAST], jp_ok[JIT_SLOW], jp_bad[JIT_SLOW], pair_fire_nomatch, pair_hurt_nomatch, pair_stale);
 	}
@@ -738,7 +841,30 @@ void resolver::calc_missed_shots(shot_t* shot)
 		// hg: 1 fej, 2 mell, 3 has, 4-5 kar, 6-7 lab
 		util::print_dev_console(true, Color(255, 255, 255, 255), hit_fmt.c_str(), dir_text.c_str(), by_text.c_str(), have_dec ? dec.err : -1, have_dec ? dec.margin : -1, why_text.c_str(), shot->record.m_lagamt, static_cast<int>(shot->record.m_velocity.Length2D()), static_cast<int>(shot->hitinfo.hitgroup), static_cast<int>(shot->record.m_duckamt * 100.f), static_cast<int>(shot->record.m_resolver_side), jit_text.c_str());
 		++stat_hit;
-		if (have_dec) stat_how(true, dec.how, dec.jit);
+		aimbot_helpers::seed_outcome(shot->cmdnum, true);
+		if (have_dec) stat_how(true, dec.how, dec.jit, dec.err);
+		stat_report();
+		return;
+	}
+	if (shot->hit && player && player->get_alive() && player->get_player_info().fakeplayer)
+	{
+		// BOT (csgo bot): a resolver rajuk ki van kapcsolva (nincs desync, nincs dontes), ezert a miss nem a resolver hibaja - nem buntetjuk, nem tanulunk belole
+		++stat_other_miss;
+		_(fatality_b, "FATALITY ");
+		_(bot_fmt, "miss on bot (resolver off, not counted; lag %d, spd %d, duck %d, shots %d)\n");
+		interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), fatality_b.c_str());
+		util::print_dev_console(true, Color(255, 255, 255, 255), bot_fmt.c_str(), shot->record.m_lagamt, static_cast<int>(shot->record.m_velocity.Length2D()), static_cast<int>(shot->record.m_duckamt * 100.f), log->m_shots);
+		stat_report();
+		return;
+	}
+	if (shot->hit && player && player->get_alive() && have_dec && dec.why == WHY_INCONSISTENT)
+	{
+		// ertelmetlen (konzisztencia-hibas) rekord: a miss nem az irany hibaja
+		++stat_other_miss;
+		_(fatality_i, "FATALITY ");
+		_(inc_fmt, "miss due to inconsistent record (lag %d, spd %d)\n");
+		interfaces::cvar()->ConsoleColorPrintf(Color(235, 5, 90, 255), fatality_i.c_str());
+		util::print_dev_console(true, Color(255, 255, 255, 255), inc_fmt.c_str(), shot->record.m_lagamt, static_cast<int>(shot->record.m_velocity.Length2D()));
 		stat_report();
 		return;
 	}
@@ -784,7 +910,7 @@ void resolver::calc_missed_shots(shot_t* shot)
 	}
 	if (shot->hit)
 	{
-		if (have_dec) stat_how(false, dec.how, dec.jit);
+		if (have_dec) stat_how(false, dec.how, dec.jit, dec.err);
 		++stat_resolver_miss;
 		stat_report();
 		return;
@@ -802,7 +928,10 @@ void resolver::calc_missed_shots(shot_t* shot)
 	else if (shot->hit_originally)
 		util::print_dev_console(true, Color(255, 255, 255, 255), missed2.c_str());
 	else
+	{
 		util::print_dev_console(true, Color(255, 255, 255, 255), missed.c_str());
+		aimbot_helpers::seed_outcome(shot->cmdnum, false);   // tiszta spread miss
+	}
 	stat_report();
 }
 

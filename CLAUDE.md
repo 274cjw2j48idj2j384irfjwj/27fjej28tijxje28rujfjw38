@@ -1118,3 +1118,25 @@ The owner speaks Hungarian. Respond in Hungarian when they write in Hungarian.
   always-on fallback: only when yaw mode is 3 AND none of those are active AND not in the defensive window, add a tiny alternating (`in_flip`) +-4 deg wobble so "Simple AA" is never perfectly flat;
   it steps aside immediately the moment the user turns on any of those options. Not tried in game (only `features/` compiles outside this container): judge both by whether hits drop during DT
   bursts and whether a plain yaw-3-with-nothing-else setup still gets picked apart as easily.
+- Third upload (`features.7z`, Nov 11 2026: "Resolverbe kéne az egyik ainak a másiknak a ragebot meg ilyenekbe" = one AI's resolver work and another's ragebot work both go in): this archive was
+  branched BEFORE the antiaim.cpp / resolver.cpp / hitscan.cpp fixes above (PR #276-278), so merging it file-for-file would have silently reverted all three. Hand-merged instead: kept every existing
+  fix (`side_index`/`m_shot_dir` credit, `lc_record`/`lc_misses`, `says_direction`, `time_to_ticks` decay in resolver.cpp; `has_safepoint` order in hitscan.cpp; per-tick defensive reroll + Simple AA
+  wobble in antiaim.cpp, left untouched — this upload's antiaim.cpp had nothing new) and added the upload's genuinely new work on top:
+  * Resolver (`features/resolver.cpp`): a record-consistency check (`check_consistency`, `WHY_INCONSISTENT`) rejects a record with NaN/inf, an out-of-range netvar (origin, velocity, eye angles,
+    layers, poses, duck amount) or an invalid simtime/lagamt BEFORE it is measured or learned from — same treatment as a defensive record, but logged separately (`rec_total`/`rec_fault[3]` by
+    nonfinite/range/time, printed in `stat_report`). A per-player state-change console log (`track_t::state`/`note_tick`, `ST_DEF`/`ST_INC`/`ST_JFAST`/`ST_JSLOW`/`ST_DISTRUST`, rate-limited to
+    once per 16 ticks per player) announces when a target enters/leaves defensive, inconsistent, fast/slow jitter or 3-miss distrust. A BOT (`fakeplayer`) miss is no longer counted as a resolver
+    miss (bots never run a resolver side, so a miss on one taught nothing but still inflated `m_shots`/distrust before this). `stat_how` now also buckets hit/miss by measurement error (`err_hit`/
+    `err_miss`, <5/5-10/10-15/>=15%) to help tune the error threshold from real logs. `stat_report` also prints `aimbot_helpers::seed_report()` (see ragebot below).
+  * Ragebot (`features/aimbot.cpp`, `aimbot_helpers.cpp`/`.h`): an exact per-shot spread check (`aimbot_helpers::check_seed`) replays the OUTGOING COMMAND's own `random_seed` (the server's real
+    spread roll, not the 64-sample hitchance estimate) against the target's actual hitbox; since the sign convention for the resulting direction isn't documented, both are evaluated and the one
+    that actually predicts hits (`seed_variant`, needs 15+ samples each side and a 30-point hit-rate gap) gates future shots — when the exact predicted spread would miss and we're not already at
+    best accuracy, the shot waits one tick (max 6 in a row, skipping every 4th to keep the stats fed) instead of firing into a known miss. Outcomes are fed back from `resolver::calc_missed_shots`
+    (`seed_outcome` on a resolver hit and on a clean spread miss). Diagnostics-only `aimbot_helpers::airborne()`/`air_note`/`air_report` (`[aimair]` console line) count airborne scans/shots/skips.
+    Small real fix alongside it: the jumpshot ("scout_jumpshot") accuracy floor was a hardcoded `0.009f` regardless of weapon; it now scales to the weapon's own standing inaccuracy
+    (`jumpscout_threshold`, `max(0.009, standing_inaccuracy + 0.0035)`), and the peek-delay check now skips delaying entirely for an airborne jumpshot (the delay would eat the brief accurate
+    jump-apex window) and checks horizontal speed only (`Length2D`) so pure fall speed no longer counts as "peek" movement. NOT adopted from this upload: its simplified `get_brute_angle` (dropped
+    the `lc_misses` 2nd-miss escalation) and its full `ctx_t`-layered rewrite of `decide()` (functionally equivalent per the upload's own comment, but a bigger, unverifiable-without-a-compiler
+    structural change for no behavior gain over the current single-function `decide()`, which already carries the fixes above) — kept the current structure and spliced the new checks into it
+    inline instead. Not tried in game (no compiler in this container): judge the seed-gate by whether `[seed]` hit rates separate once `seed_variant()` picks a side, and the consistency check by
+    whether `[state] ... inconsistent record` ever fires on a real session (it should be rare — a real bug, not noise).

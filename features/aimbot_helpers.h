@@ -45,7 +45,29 @@ namespace aimbot_helpers
 	bool check_hitchance( aimbot::final_target_t& final_target );
 	bool check_max_hitchance( aimbot::final_target_t& final_target );
 
+	// --- levegos loves / jumpscout ---
+	bool airborne();                                   // egyseges "levegoben vagyunk" (az elorejelzett allapotbol)
+	float jumpscout_threshold( C_WeaponCSBaseGun* weapon );
+	bool jumpscout_ready( C_WeaponCSBaseGun* weapon );  // scout + jumpshot + levegoben + eleg pontos
+
+	// --- pontos seed ellenorzes (az adott parancs random_seed-je) ---
+	struct seed_pred_t
+	{
+		int cmdnum = -1;
+		bool valid = false;
+		bool ok[2] = { true, true };   // [0] kozvetlen elojel, [1] tukrozott elojel
+	};
+	seed_pred_t check_seed( aimbot::final_target_t& target, CUserCmd* cmd );
+	void seed_outcome( int cmdnum, bool hit );       // resolver hivja: talalat / spread miss
+	int seed_variant();                              // -1: meg nincs bizonyitek, 0/1: melyik elojel josol
+	void seed_report();
+	void air_note( int what );                       // levegos diagnosztika szamlalok
+	void air_report();
+
 	inline int tick_cocked = {};
 	inline int tick_strip = {};
 	inline std::vector<std::tuple<float, float, float>> precomputed_seeds = {};
+	inline std::deque<seed_pred_t> seed_preds = {};
+	inline int seed_stat[2][2][2] = {};          // [variant][elorejelzes ok][talalat]
+	inline int air_cnt[8] = {};
 };

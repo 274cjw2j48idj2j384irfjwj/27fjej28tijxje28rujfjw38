@@ -20,6 +20,7 @@ namespace aim_perf
 	inline float per_target_us = 150.f;   // egy celpont vizsgalatanak futo atlaga (mikroszekundum)
 	inline int delayed_ticks = 0, ticks = 0, targets_scanned = 0;
 	inline double last_print = 0.0;
+	inline int seed_wait = 0;   // egymas utani, seed miatt kihagyott tickek (max 6, utana lovunk)
 
 	inline void report()
 	{
@@ -32,6 +33,7 @@ namespace aim_perf
 				per_target_us, static_cast<float>(targets_scanned) / ticks, delayed_ticks, ticks);
 		last_print = t;
 		delayed_ticks = ticks = targets_scanned = 0;
+		aimbot_helpers::air_report();
 #endif
 	}
 }
@@ -134,17 +136,32 @@ void aimbot::run()
 
 		const auto choke_limit = vars::aa.choke_mode->get<int>() ? vars::aa.choke_limit->get<int>() : vars::aa.fake->get<bool>() && vars::aa.enabled->get<bool>() ? 1 : 0;
 		const auto max_choke = std::min(choke_limit, clamp(sv_maxusrcmdprocessticks - 1 - tickbase::compute_current_limit(), 0, sv_maxusrcmdprocessticks));
-		if (vars::aim.extend_peek->get<bool>() && !doubletap_ready && !*globals::send_packet && !weapon->is_knife() && !vars::misc.in_peek_assist() && local_player->get_velocity().Length() > 5.f && interfaces::client_state()->chokedcommands < max_choke - 4 && last_target < 1 /*&& !antiaim::check_server_hittable()*/) // only delay shot without dt on as you can adjust autostop for more ticks
+		// a levegoben (jumpscout) a kesleltetes elvinne a leggyorsabb pontos pillanatot (az ugras csucsa par tick), ezert ott nincs delay.
+		// a mozgas-ellenorzes vizszintes sebesseggel megy: a fuggoleges sebesseg nem "peek".
+		const auto air = aimbot_helpers::airborne();
+		const auto speed2d = local_player->get_velocity().Length2D();
+		const auto peek_delay = vars::aim.extend_peek->get<bool>() && !doubletap_ready && !*globals::send_packet && !weapon->is_knife() && !vars::misc.in_peek_assist() && speed2d > 5.f && interfaces::client_state()->chokedcommands < max_choke - 4 && last_target < 1 /*&& !antiaim::check_server_hittable()*/; // only delay shot without dt on as you can adjust autostop for more ticks
+		if (peek_delay)
 		{
-			++aim_perf::delayed_ticks;
-			return;
+			if (air)
+				aimbot_helpers::air_note(5);
+			else
+			{
+				++aim_perf::delayed_ticks;
+				return;
+			}
 		}
 
-		const auto should_delay = weapon->get_weapon_id() != WEAPON_REVOLVER && vars::aim.extend_peek->get<bool>() && doubletap_ready && !weapon->is_knife() && local_player->get_velocity().Length() > 30.f && last_target < 1;
+		const auto should_delay = weapon->get_weapon_id() != WEAPON_REVOLVER && vars::aim.extend_peek->get<bool>() && doubletap_ready && !weapon->is_knife() && speed2d > 30.f && last_target < 1;
 		if (!vars::misc.in_peek_assist() && should_delay && animations::lag.first - local_player->get_tickbase() > 5 /*&& !antiaim::check_server_hittable()*/) // prevent shooting while in peek exploit to get better shot
 		{
-			++aim_perf::delayed_ticks;
-			return;
+			if (air)
+				aimbot_helpers::air_note(5);
+			else
+			{
+				++aim_perf::delayed_ticks;
+				return;
+			}
 		}
 	}
 
@@ -550,6 +567,7 @@ aimbot::stop_type aimbot::scan_targets(CUserCmd* cmd)
 	if (!target.player)
 	{
 		last_target = -1;
+		aim_perf::seed_wait = 0;
 		return stop_type::stop_none;
 	}
 
@@ -563,6 +581,10 @@ aimbot::stop_type aimbot::scan_targets(CUserCmd* cmd)
 	const auto full_stop = vars::misc.in_peek_assist() && !weapon->is_knife();
 
 	cycle_data.last_shootable_target = target.player;
+
+	const auto air_shot = aimbot_helpers::airborne();
+	if (air_shot)
+		aimbot_helpers::air_note(0);
 
 	const auto is_knife = weapon->is_knife();
 	if (!is_knife)
@@ -607,6 +629,21 @@ aimbot::stop_type aimbot::scan_targets(CUserCmd* cmd)
 	//#if defined(ALPHA) || !defined(RELEASE)
 		//visuals::players[ target.player->EntIndex() ].debug.hc = target.point.hitchance;
 	//#endif
+
+	// pontos seed: a konkret parancs random_seed-je mellemenne? Ha igen (es a hitchance nem a legnagyobb pontossagon ment at), egy tickkel varunk,
+	// mert a kovetkezo parancs mas seed-et kap. Csak akkor kapuzunk, ha a mert adatok szerint az elojel-konvencio josol (seed_variant), es
+	// minden 4. parancs kapu nelkul megy, hogy a statisztika ne ehezzen ki. Max 6 egymas utani varakozas.
+	auto seed_pred = aimbot_helpers::check_seed(target, cmd);
+	if (seed_pred.valid)
+	{
+		const auto variant = aimbot_helpers::seed_variant();
+		if (variant >= 0 && !seed_pred.ok[variant] && !aimbot_helpers::highest_accuracy(weapon) && !prediction::has_shot() && cmd->command_number % 4 != 0 && aim_perf::seed_wait < 6)
+		{
+			++aim_perf::seed_wait;
+			aimbot_helpers::air_note(air_shot ? 3 : 6);
+			return aimbot_helpers::should_autostop(target) ? full_stop ? stop_type::stop_full : stop_type::stop_slide : stop_type::stop_none;
+		}
+	}
 	if (target.record->breaking_lc() && target.record->can_delay_shot() && target.record->delay_shot()) // make sure not to shoot delay shotted tick when we cant even shoot at it, we just want to autostop
 	{
 		//#if defined(ALPHA) || !defined(RELEASE)
@@ -652,11 +689,12 @@ aimbot::stop_type aimbot::scan_targets(CUserCmd* cmd)
 
 #ifdef AIM_DEBUG
 	if (!is_knife && weapon->get_weapon_id() != WEAPON_TASER)
-		util::print_dev_console(true, Color(255, 255, 255, 255), "[aim] shot hitgroup %d dmg %d hc %d safety %s lag %d spd %d meas %d unk %d shots %d | inacc %.4f myspd %d myduck %d\n",
+		util::print_dev_console(true, Color(255, 255, 255, 255), "[aim] shot hitgroup %d dmg %d hc %d safety %s lag %d spd %d meas %d unk %d shots %d | inacc %.4f myspd %d myduck %d | air %d seed %d/%d\n",
 			static_cast<int>(target.point.hitgroup), static_cast<int>(target.point.damage), static_cast<int>(target.point.hitchance),
 			target.point.safety == penetration::safety_full ? "full" : target.point.safety == penetration::safety_no_roll ? "no_roll" : "none",
 			target.record->m_lagamt, static_cast<int>(target.record->m_velocity.Length2D()), target.record->m_measured ? 1 : 0, target.record->m_unknown ? 1 : 0,
-			player_log::get_log(target.record->m_index).m_shots, weapon->get_inaccuracy(), static_cast<int>(local_player->get_velocity().Length2D()), static_cast<int>(local_player->get_duck_amt() * 100.f));
+			player_log::get_log(target.record->m_index).m_shots, weapon->get_inaccuracy(), static_cast<int>(local_player->get_velocity().Length2D()), static_cast<int>(local_player->get_duck_amt() * 100.f),
+			air_shot ? 1 : 0, seed_pred.valid ? (seed_pred.ok[0] ? 1 : 0) : -1, seed_pred.valid ? (seed_pred.ok[1] ? 1 : 0) : -1);
 #endif
 
 	auto stab = false;
@@ -708,6 +746,14 @@ aimbot::stop_type aimbot::scan_targets(CUserCmd* cmd)
 	add_shot(shot);
 
 	has_shot = true;
+
+	aim_perf::seed_wait = 0;
+	if (air_shot)
+		aimbot_helpers::air_note(4);
+	seed_pred.cmdnum = cmd->command_number;
+	aimbot_helpers::seed_preds.push_back(seed_pred);
+	while (aimbot_helpers::seed_preds.size() > 64)
+		aimbot_helpers::seed_preds.pop_front();
 
 	//util::print_dev_console( true, Color::Lime(), "%.0f %.0f\n", target.point.hitchance, target.point.hitchance_roll );
 
