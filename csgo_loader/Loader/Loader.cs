@@ -18,7 +18,7 @@ namespace Loader
     public class Loader : Form
     {
         // ---- settings of the loader (see README) ----
-        const string Product = "SPECTER";
+        const string Product = "FATALITY";
         const string UserName = "User";
         const string DaysLeft = "";                      // e.g. "365 days left", empty = hidden
         const string DllUrl = "paste direct download link for dll here";
@@ -27,7 +27,7 @@ namespace Loader
         const int TimeToWait = 40000;                    // ms to wait for the game after launching it
         const string ProcessName = "csgo";
 
-        const int W = 760, H = 400, HeaderH = 58, FooterH = 62;
+        const int W = 760, H = 440, HeaderH = 58, FooterH = 34;
 
         enum Stage { Idle, Downloading, Launching, Waiting, Injecting, Done, Failed }
 
@@ -46,7 +46,7 @@ namespace Loader
         float progress = 0f;
         string status = "Ready";
 
-        Font fTitle, fTab, fCard, fSmall, fText, fButton;
+        Font fBig, fTitle, fTab, fCard, fSmall, fText, fButton;
 
         [DllImport("user32.dll")]
         static extern bool ReleaseCapture();
@@ -64,6 +64,7 @@ namespace Loader
             Text = Product + " Loader";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
+            fBig = new Font("Segoe UI", 20f, FontStyle.Bold);
             fTitle = new Font("Segoe UI", 12.5f, FontStyle.Bold);
             fTab = new Font("Segoe UI", 9.5f, FontStyle.Regular);
             fCard = new Font("Segoe UI", 10f, FontStyle.Bold);
@@ -100,13 +101,30 @@ namespace Loader
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             hits.Clear();
 
-            g.Clear(Theme.Bg);
+            DrawBackground(g);
             DrawHeader(g);
             if (tab == "loader") DrawLoaderTab(g);
             else if (tab == "settings") DrawSettingsTab(g);
             else DrawInfoTab(g);
             DrawFooter(g);
             Theme.Stroke(g, new RectangleF(0.5f, 0.5f, W - 1, H - 1), 12, Theme.CardBorder);
+        }
+
+        void DrawBackground(Graphics g)
+        {
+            using (LinearGradientBrush lg = new LinearGradientBrush(new Rectangle(0, 0, W, H), Color.FromArgb(24, 20, 44), Color.FromArgb(14, 12, 26), 70f))
+                g.FillRectangle(lg, 0, 0, W, H);
+            // soft crimson glow, top left
+            using (GraphicsPath gp = new GraphicsPath())
+            {
+                gp.AddEllipse(-220, -240, 640, 520);
+                using (PathGradientBrush pg = new PathGradientBrush(gp))
+                {
+                    pg.CenterColor = Color.FromArgb(46, 232, 48, 94);
+                    pg.SurroundColors = new[] { Color.FromArgb(0, 232, 48, 94) };
+                    g.FillPath(pg, gp);
+                }
+            }
         }
 
         void AddHit(string id, Rectangle r)
@@ -116,12 +134,12 @@ namespace Loader
 
         void DrawHeader(Graphics g)
         {
-            using (SolidBrush b = new SolidBrush(Theme.Header))
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(150, 20, 18, 38)))
                 g.FillRectangle(b, 0, 0, W, HeaderH);
             using (Pen p = new Pen(Theme.Line))
                 g.DrawLine(p, 0, HeaderH, W, HeaderH);
 
-            Theme.Moon(g, 20, 17, 24, Theme.Accent, Theme.Header);
+            Theme.Moon(g, 20, 17, 24, Theme.Accent, Color.FromArgb(24, 21, 42));
             string spaced = string.Join(" ", Product.ToCharArray().Select(c => c.ToString()).ToArray());
             Theme.Label(g, spaced, fTitle, Theme.Text, new RectangleF(54, 0, 170, HeaderH), StringAlignment.Near, StringAlignment.Center);
 
@@ -147,7 +165,7 @@ namespace Loader
             }
 
             // user block + window buttons
-            Theme.Label(g, UserName, fText, Theme.Text, new RectangleF(W - 260, 12, 150, 18), StringAlignment.Far, StringAlignment.Center);
+            Theme.Label(g, UserName, fText, Theme.Text, new RectangleF(W - 260, DaysLeft.Length == 0 ? 0 : 12, 150, DaysLeft.Length == 0 ? HeaderH : 18), StringAlignment.Far, StringAlignment.Center);
             Theme.Label(g, DaysLeft, fSmall, Theme.Muted, new RectangleF(W - 260, 30, 150, 16), StringAlignment.Far, StringAlignment.Center);
 
             Rectangle min = new Rectangle(W - 98, 17, 24, 24);
@@ -249,29 +267,67 @@ namespace Loader
         {
             Rectangle b = Body;
             int gap = 14;
-            int cw = (b.Width - gap * 2) / 3;
-            Rectangle c1 = new Rectangle(b.X, b.Y, cw, b.Height);
-            Rectangle c2 = new Rectangle(b.X + cw + gap, b.Y, cw, b.Height);
-            Rectangle c3 = new Rectangle(b.X + (cw + gap) * 2, b.Y, cw, b.Height);
+            int lw = (int)(b.Width * 0.56f);
+            Rectangle hero = new Rectangle(b.X, b.Y, lw, b.Height);
+            Rectangle opt = new Rectangle(hero.Right + gap, b.Y, b.Width - lw - gap, 156);
+            Rectangle lg = new Rectangle(opt.X, opt.Bottom + gap, opt.Width, b.Bottom - opt.Bottom - gap);
 
-            DrawCard(g, c1, "Product", "build", "p");
-            DrawRow(g, c1, 0, "Game", "CS:GO", Theme.Muted);
-            DrawRow(g, c1, 1, "Process", ProcessName + ".exe", Theme.Muted);
-            DrawRow(g, c1, 2, "File", DllName + ".dll", Theme.Muted);
-            DrawRow(g, c1, 3, "Wait", (TimeToWait / 1000) + " s", Theme.Muted);
-            DrawRow(g, c1, 4, "Status", StageName(), StageColor());
-
-            DrawCard(g, c2, "Options", "launch", "o");
-            DrawToggleRow(g, c2, 0, "steam", "Start the game");
-            DrawToggleRow(g, c2, 1, "delete", "Delete file on exit");
-            DrawToggleRow(g, c2, 2, "close", "Hide loader on inject");
-
-            DrawCard(g, c3, "Log", "live", "l");
-            int ly = c3.Y + 50;
-            foreach (string line in log.Skip(Math.Max(0, log.Count - 7)))
+            // hero card
+            Theme.Fill(g, hero, 10, Theme.Card);
+            Theme.Stroke(g, hero, 10, Theme.CardBorder);
+            using (GraphicsPath gp = new GraphicsPath())
             {
-                Theme.Label(g, line, fSmall, Theme.Muted, new RectangleF(c3.X + 14, ly, c3.Width - 28, 20), StringAlignment.Near, StringAlignment.Center);
-                ly += 22;
+                gp.AddEllipse(hero.X + hero.Width / 2 - 130, hero.Y - 10, 260, 170);
+                using (PathGradientBrush pg = new PathGradientBrush(gp))
+                {
+                    pg.CenterColor = Color.FromArgb(60, 232, 48, 94);
+                    pg.SurroundColors = new[] { Color.FromArgb(0, 232, 48, 94) };
+                    g.FillPath(pg, gp);
+                }
+            }
+            int cx = hero.X + hero.Width / 2;
+            Theme.Moon(g, cx - 28, hero.Y + 26, 56, Theme.Accent, Color.FromArgb(34, 30, 56));
+            Theme.Label(g, string.Join(" ", Product.ToCharArray().Select(c => c.ToString()).ToArray()), fBig, Theme.Text, new RectangleF(hero.X, hero.Y + 92, hero.Width, 34), StringAlignment.Center, StringAlignment.Center);
+            Theme.Label(g, "Counter-Strike: Global Offensive", fSmall, Theme.Muted, new RectangleF(hero.X, hero.Y + 124, hero.Width, 18), StringAlignment.Center, StringAlignment.Center);
+
+            // status pill
+            Rectangle pill = new Rectangle(cx - 60, hero.Y + 152, 120, 24);
+            Theme.Fill(g, pill, 12, Theme.Field);
+            using (SolidBrush br = new SolidBrush(StageColor()))
+                g.FillEllipse(br, pill.X + 12, pill.Y + 8, 8, 8);
+            Theme.Label(g, StageName(), fSmall, Theme.Text, new RectangleF(pill.X + 26, pill.Y, pill.Width - 30, pill.Height), StringAlignment.Near, StringAlignment.Center);
+
+            // big load button
+            bool busy = stage != Stage.Idle && stage != Stage.Failed;
+            Rectangle load = new Rectangle(hero.X + 28, hero.Bottom - 28 - 44, hero.Width - 56, 44);
+            bool hl = hover == "load" && !busy;
+            Color a = busy ? Theme.AccentDark : (hl ? Theme.AccentHover : Theme.Accent);
+            using (GraphicsPath p = Theme.Round(load, 10))
+            using (LinearGradientBrush lgb = new LinearGradientBrush(load, a, Color.FromArgb(Math.Max(0, a.R - 40), a.G, Math.Min(255, a.B + 30)), 0f))
+                g.FillPath(lgb, p);
+            Theme.Label(g, busy ? "Working..." : "Load", fButton, Color.White, load, StringAlignment.Center, StringAlignment.Center);
+            if (!busy) AddHit("load", load);
+
+            // progress line above the button
+            Rectangle bar = new Rectangle(hero.X + 28, load.Y - 18, hero.Width - 56, 4);
+            Theme.Fill(g, bar, 2, Theme.Line);
+            if (progress > 0f)
+                Theme.Fill(g, new Rectangle(bar.X, bar.Y, Math.Max(6, (int)(bar.Width * Math.Min(1f, progress))), bar.Height), 2, Theme.Accent);
+
+            // options
+            DrawCard(g, opt, "Options", "launch", "o");
+            DrawToggleRow(g, opt, 0, "steam", "Start the game");
+            DrawToggleRow(g, opt, 1, "delete", "Delete file on exit");
+            DrawToggleRow(g, opt, 2, "close", "Hide loader on inject");
+
+            // log
+            DrawCard(g, lg, "Log", "live", "l");
+            int ly = lg.Y + 46;
+            int rows = Math.Max(1, (lg.Bottom - ly - 8) / 20);
+            foreach (string line in log.Skip(Math.Max(0, log.Count - rows)))
+            {
+                Theme.Label(g, line, fSmall, Theme.Muted, new RectangleF(lg.X + 14, ly, lg.Width - 28, 20), StringAlignment.Near, StringAlignment.Center);
+                ly += 20;
             }
         }
 
@@ -309,36 +365,10 @@ namespace Loader
         void DrawFooter(Graphics g)
         {
             int y = H - FooterH;
-            using (SolidBrush br = new SolidBrush(Theme.Bg))
-                g.FillRectangle(br, 0, y, W, FooterH);
-
-            // progress line above the footer
-            Rectangle bar = new Rectangle(16, y, W - 32, 3);
-            Theme.Fill(g, bar, 1.5f, Theme.Line);
-            if (progress > 0f)
-            {
-                int pw = Math.Max(4, (int)(bar.Width * Math.Min(1f, progress)));
-                Theme.Fill(g, new Rectangle(bar.X, bar.Y, pw, bar.Height), 1.5f, Theme.Accent);
-            }
-
             using (SolidBrush br = new SolidBrush(StageColor()))
-                g.FillEllipse(br, 20, y + 27, 8, 8);
-            Theme.Label(g, status, fSmall, Theme.Muted, new RectangleF(36, y + 12, W - 300, 38), StringAlignment.Near, StringAlignment.Center);
-
-            bool busy = stage != Stage.Idle && stage != Stage.Failed;
-            Rectangle exit = new Rectangle(W - 16 - 100 - 10 - 110, y + 12, 100, 36);
-            Rectangle load = new Rectangle(W - 16 - 110, y + 12, 110, 36);
-
-            bool hx = hover == "exit";
-            Theme.Fill(g, exit, 8, hx ? Theme.Field : Theme.Card);
-            Theme.Stroke(g, exit, 8, Theme.CardBorder);
-            Theme.Label(g, "Exit", fButton, Theme.Text, exit, StringAlignment.Center, StringAlignment.Center);
-            AddHit("exit", exit);
-
-            bool hl = hover == "load" && !busy;
-            Theme.Fill(g, load, 8, busy ? Theme.AccentDark : (hl ? Theme.AccentHover : Theme.Accent));
-            Theme.Label(g, busy ? "Working..." : "Load", fButton, Color.White, load, StringAlignment.Center, StringAlignment.Center);
-            if (!busy) AddHit("load", load);
+                g.FillEllipse(br, 22, y + 14, 7, 7);
+            Theme.Label(g, status, fSmall, Theme.Muted, new RectangleF(36, y + 6, W - 200, 22), StringAlignment.Near, StringAlignment.Center);
+            Theme.Label(g, Product.ToLower() + " loader", fSmall, Theme.Off, new RectangleF(W - 180, y + 6, 160, 22), StringAlignment.Far, StringAlignment.Center);
         }
 
         string StageName()
