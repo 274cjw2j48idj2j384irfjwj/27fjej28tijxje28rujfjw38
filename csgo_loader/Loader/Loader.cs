@@ -26,6 +26,7 @@ namespace Loader
         const string DllFolder = "C:\\Windows\\";
         const int TimeToWait = 40000;                    // ms to wait for the game after launching it
         const string ProcessName = "csgo";
+        const string LaunchOptions = "-insecure";        // CS:GO only takes an outside dll in insecure mode
 
         const int W = 760, H = 440, HeaderH = 58, FooterH = 34;
 
@@ -573,7 +574,7 @@ namespace Loader
                 if (options["steam"])
                 {
                     Set(Stage.Launching, "Starting the game...", 0.25f);
-                    Process.Start("steam://rungameid/730");
+                    Process.Start("steam://rungameid/730//" + LaunchOptions);
                 }
 
                 Set(Stage.Waiting, "Waiting for the game...", 0.3f);

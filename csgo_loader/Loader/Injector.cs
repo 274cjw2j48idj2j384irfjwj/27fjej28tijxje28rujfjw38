@@ -39,32 +39,45 @@ namespace Inject
         const uint MEM_RESERVE = 0x00002000;
         const uint PAGE_READWRITE = 4;
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr hObject);
+
+        // LoadLibraryA in the game through a remote thread. csgo.exe is a 32 bit process, so this
+        // loader must run as 32 bit (x86) too, else it reads the wrong LoadLibraryA address.
         public static int Inject(string dllpath, string procname)
         {
-            // the target process - I'm using a dummy process for this
-            // if you don't have one, open Task Manager and choose wisely
-            Process targetProcess = Process.GetProcessesByName(procname)[0];
+            if (IntPtr.Size != 4)
+                throw new InvalidOperationException("The loader must be built as x86 (the game is 32 bit).");
 
-            // geting the handle of the process - with required privileges
-            IntPtr procHandle = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ, false, targetProcess.Id);
+            Process[] list = Process.GetProcessesByName(procname);
+            if (list.Length == 0)
+                throw new InvalidOperationException("The game process was not found.");
 
-            // searching for the address of LoadLibraryA and storing it in a pointer
-            IntPtr loadLibraryAddr = GetProcAddress(GetModuleHandle("kernel32.dll"), "LoadLibraryA");
+            IntPtr procHandle = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ, false, list[0].Id);
+            if (procHandle == IntPtr.Zero)
+                throw new InvalidOperationException("Could not open the game (run the loader as administrator).");
 
-            // name of the dll we want to inject
-            string dllName = dllpath;
+            try
+            {
+                IntPtr loadLibraryAddr = GetProcAddress(GetModuleHandle("kernel32.dll"), "LoadLibraryA");
+                byte[] path = Encoding.Default.GetBytes(dllpath + "\0");
+                IntPtr mem = VirtualAllocEx(procHandle, IntPtr.Zero, (uint)path.Length, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+                if (mem == IntPtr.Zero)
+                    throw new InvalidOperationException("Could not allocate memory in the game.");
 
-            // alocating some memory on the target process - enough to store the name of the dll
-            // and storing its address in a pointer
-            IntPtr allocMemAddress = VirtualAllocEx(procHandle, IntPtr.Zero, (uint)((dllName.Length + 1) * Marshal.SizeOf(typeof(char))), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+                UIntPtr written;
+                if (!WriteProcessMemory(procHandle, mem, path, (uint)path.Length, out written))
+                    throw new InvalidOperationException("Could not write into the game.");
 
-            // writing the name of the dll there
-            UIntPtr bytesWritten;
-            WriteProcessMemory(procHandle, allocMemAddress, Encoding.Default.GetBytes(dllName), (uint)((dllName.Length + 1) * Marshal.SizeOf(typeof(char))), out bytesWritten);
-
-            // creating a thread that will call LoadLibraryA with allocMemAddress as argument
-            CreateRemoteThread(procHandle, IntPtr.Zero, 0, loadLibraryAddr, allocMemAddress, 0, IntPtr.Zero);
-
+                IntPtr thread = CreateRemoteThread(procHandle, IntPtr.Zero, 0, loadLibraryAddr, mem, 0, IntPtr.Zero);
+                if (thread == IntPtr.Zero)
+                    throw new InvalidOperationException("Could not start the loading thread.");
+                CloseHandle(thread);
+            }
+            finally
+            {
+                CloseHandle(procHandle);
+            }
             return 0;
         }
     }
