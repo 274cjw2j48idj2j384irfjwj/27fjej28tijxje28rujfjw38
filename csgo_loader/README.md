@@ -8,3 +8,6 @@ Edit the constants at the top of `Loader/Loader.cs`:
 - `DllUrl` - direct download link of the dll
 - `DllName`, `DllFolder` - where it is saved before the injection
 - `TimeToWait` - ms to wait for the game after it is started
+
+## Logo
+Put your logo as `logo.png` (square, transparent PNG) next to `Loader.csproj` and build: it is embedded and drawn in the header and the main card. Without it a drawn mark is used. A `logo.png` next to the exe is also picked up.

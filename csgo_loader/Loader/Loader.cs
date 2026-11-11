@@ -76,13 +76,14 @@ namespace Loader
             options["delete"] = true;
             options["close"] = true;
 
+            LoadLogo();
             ApplyRound();
             Add("Loader ready.");
         }
 
         void ApplyRound()
         {
-            using (GraphicsPath p = Theme.Round(new RectangleF(0, 0, W, H), 12))
+            using (GraphicsPath p = Theme.Round(new RectangleF(0, 0, W, H), 22))
                 Region = new Region(p);
         }
 
@@ -107,7 +108,7 @@ namespace Loader
             else if (tab == "settings") DrawSettingsTab(g);
             else DrawInfoTab(g);
             DrawFooter(g);
-            Theme.Stroke(g, new RectangleF(0.5f, 0.5f, W - 1, H - 1), 12, Theme.CardBorder);
+            Theme.Stroke(g, new RectangleF(0.5f, 0.5f, W - 1, H - 1), 22, Theme.CardBorder);
         }
 
         void DrawBackground(Graphics g)
@@ -127,6 +128,38 @@ namespace Loader
             }
         }
 
+        // logo.png (embedded resource or next to the exe) is the logo; without it a drawn mark is used
+        Image logoImg;
+
+        void LoadLogo()
+        {
+            try
+            {
+                foreach (string n in System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceNames())
+                    if (n.EndsWith("logo.png", StringComparison.OrdinalIgnoreCase))
+                    {
+                        using (Stream st = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(n))
+                            logoImg = new Bitmap(st);
+                        return;
+                    }
+                string f = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logo.png");
+                if (File.Exists(f)) logoImg = new Bitmap(f);
+            }
+            catch { logoImg = null; }
+        }
+
+        void DrawLogo(Graphics g, int x, int y, int size)
+        {
+            if (logoImg != null)
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(logoImg, new Rectangle(x, y, size, size));
+                return;
+            }
+            Theme.Fill(g, new RectangleF(x, y, size, size), size * 0.3f, Theme.Accent);
+            Theme.Moon(g, x + size * 0.2f, y + size * 0.2f, size * 0.6f, Color.White, Theme.Accent);
+        }
+
         void AddHit(string id, Rectangle r)
         {
             hits.Add(new Hit { Rect = r, Id = id });
@@ -139,7 +172,7 @@ namespace Loader
             using (Pen p = new Pen(Theme.Line))
                 g.DrawLine(p, 0, HeaderH, W, HeaderH);
 
-            Theme.Moon(g, 20, 17, 24, Theme.Accent, Color.FromArgb(24, 21, 42));
+            DrawLogo(g, 20, 15, 28);
             string spaced = string.Join(" ", Product.ToCharArray().Select(c => c.ToString()).ToArray());
             Theme.Label(g, spaced, fTitle, Theme.Text, new RectangleF(54, 0, 170, HeaderH), StringAlignment.Near, StringAlignment.Center);
 
@@ -180,7 +213,7 @@ namespace Loader
         void DrawWinButton(Graphics g, Rectangle r, string id, bool isClose)
         {
             bool hot = hover == id;
-            if (hot) Theme.Fill(g, r, 6, isClose ? Theme.Accent : Theme.Field);
+            if (hot) Theme.Fill(g, r, 12, isClose ? Theme.Accent : Theme.Field);
             using (Pen p = new Pen(hot ? Color.White : Theme.Muted, 1.6f))
             {
                 float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f;
@@ -199,26 +232,69 @@ namespace Loader
         void DrawTabIcon(Graphics g, string id, int x, int y, Color c)
         {
             using (Pen p = new Pen(c, 1.5f))
+            using (SolidBrush br = new SolidBrush(c))
             {
-                if (id == "loader")
+                p.StartCap = LineCap.Round; p.EndCap = LineCap.Round;
+                switch (id)
                 {
-                    g.DrawEllipse(p, x, y, 12, 12);
-                    g.DrawLine(p, x + 6, y - 2, x + 6, y + 14);
-                    g.DrawLine(p, x - 2, y + 6, x + 14, y + 6);
+                    case "loader":      // target
+                    case "p":           // product: target
+                        g.DrawEllipse(p, x, y, 12, 12);
+                        g.DrawLine(p, x + 6, y - 2, x + 6, y + 14);
+                        g.DrawLine(p, x - 2, y + 6, x + 14, y + 6);
+                        break;
+                    case "settings":
+                    case "o":           // sliders
+                        g.DrawLine(p, x, y + 2, x + 12, y + 2);
+                        g.DrawLine(p, x, y + 10, x + 12, y + 10);
+                        g.DrawEllipse(p, x + 6, y, 4, 4);
+                        g.DrawEllipse(p, x + 2, y + 8, 4, 4);
+                        break;
+                    case "l":           // list lines
+                        g.DrawLine(p, x, y + 1, x + 12, y + 1);
+                        g.DrawLine(p, x, y + 6, x + 12, y + 6);
+                        g.DrawLine(p, x, y + 11, x + 8, y + 11);
+                        break;
+                    case "dl":          // download arrow
+                        g.DrawLine(p, x + 6, y, x + 6, y + 9);
+                        g.DrawLine(p, x + 2, y + 6, x + 6, y + 10);
+                        g.DrawLine(p, x + 10, y + 6, x + 6, y + 10);
+                        g.DrawLine(p, x, y + 13, x + 12, y + 13);
+                        break;
+                    case "play":        // launch: triangle
+                        g.FillPolygon(br, new[] { new Point(x + 2, y), new Point(x + 12, y + 6), new Point(x + 2, y + 12) });
+                        break;
+                    case "bolt":        // inject: bolt
+                        g.DrawLines(p, new[] { new Point(x + 8, y - 1), new Point(x + 2, y + 7), new Point(x + 7, y + 7), new Point(x + 4, y + 14) });
+                        break;
+                    case "shield":
+                        g.DrawLines(p, new[] { new Point(x + 6, y - 1), new Point(x + 12, y + 2), new Point(x + 11, y + 8), new Point(x + 6, y + 13), new Point(x + 1, y + 8), new Point(x, y + 2), new Point(x + 6, y - 1) });
+                        break;
+                    default:            // info
+                        g.DrawEllipse(p, x, y, 12, 12);
+                        g.DrawLine(p, x + 6, y + 5, x + 6, y + 9);
+                        g.FillEllipse(br, x + 5, y + 2.5f, 2, 2);
+                        break;
                 }
-                else if (id == "settings")
-                {
-                    g.DrawLine(p, x, y + 2, x + 12, y + 2);
-                    g.DrawLine(p, x, y + 10, x + 12, y + 10);
-                    g.DrawEllipse(p, x + 6, y, 4, 4);
-                    g.DrawEllipse(p, x + 2, y + 8, 4, 4);
-                }
-                else
-                {
-                    g.DrawEllipse(p, x, y, 12, 12);
-                    g.DrawLine(p, x + 6, y + 5, x + 6, y + 9);
-                    g.FillEllipse(new SolidBrush(c), x + 5, y + 2.5f, 2, 2);
-                }
+            }
+        }
+
+        // three step chips (download / launch / load) that light up as the loader works
+        void DrawSteps(Graphics g, Rectangle hero, int y)
+        {
+            string[] names = { "Download", "Launch", "Load" };
+            string[] icons = { "dl", "play", "bolt" };
+            int stepNow = stage == Stage.Downloading ? 0 : (stage == Stage.Launching || stage == Stage.Waiting) ? 1 : (stage == Stage.Injecting || stage == Stage.Done) ? 2 : -1;
+            int w = 96, gap = 10;
+            int x = hero.X + (hero.Width - (w * 3 + gap * 2)) / 2;
+            for (int i = 0; i < 3; i++)
+            {
+                bool on = i <= stepNow;
+                Rectangle r = new Rectangle(x + i * (w + gap), y, w, 30);
+                Theme.Fill(g, r, 15, on ? Color.FromArgb(48, 232, 48, 94) : Theme.Field);
+                Color c = on ? Theme.Accent : Theme.Muted;
+                DrawTabIcon(g, icons[i], r.X + 12, r.Y + 9, c);
+                Theme.Label(g, names[i], fSmall, on ? Theme.Text : Theme.Muted, new RectangleF(r.X + 30, r.Y, r.Width - 32, r.Height), StringAlignment.Near, StringAlignment.Center);
             }
         }
 
@@ -229,15 +305,11 @@ namespace Loader
 
         void DrawCard(Graphics g, Rectangle r, string title, string sub, string iconId)
         {
-            Theme.Fill(g, r, 8, Theme.Card);
-            Theme.Stroke(g, r, 8, Theme.CardBorder);
-            // icon: small accent ring
-            using (Pen p = new Pen(Theme.Accent, 1.6f))
-            {
-                g.DrawEllipse(p, r.X + 14, r.Y + 15, 11, 11);
-                g.FillEllipse(new SolidBrush(Theme.Accent), r.X + 17.5f, r.Y + 18.5f, 4, 4);
-            }
-            Theme.Label(g, title, fCard, Theme.Text, new RectangleF(r.X + 34, r.Y + 8, r.Width - 100, 26), StringAlignment.Near, StringAlignment.Center);
+            Theme.Fill(g, r, 18, Theme.Card);
+            Theme.Stroke(g, r, 18, Theme.CardBorder);
+            Theme.Fill(g, new RectangleF(r.X + 12, r.Y + 10, 26, 26), 9, Color.FromArgb(48, 232, 48, 94));
+            DrawTabIcon(g, iconId, r.X + 19, r.Y + 17, Theme.Accent);
+            Theme.Label(g, title, fCard, Theme.Text, new RectangleF(r.X + 46, r.Y + 8, r.Width - 110, 28), StringAlignment.Near, StringAlignment.Center);
             Theme.Label(g, sub, fSmall, Theme.Muted, new RectangleF(r.Right - 100, r.Y + 8, 88, 26), StringAlignment.Far, StringAlignment.Center);
             using (Pen p = new Pen(Theme.Line))
                 g.DrawLine(p, r.X + 1, r.Y + 40, r.Right - 1, r.Y + 40);
@@ -273,8 +345,8 @@ namespace Loader
             Rectangle lg = new Rectangle(opt.X, opt.Bottom + gap, opt.Width, b.Bottom - opt.Bottom - gap);
 
             // hero card
-            Theme.Fill(g, hero, 10, Theme.Card);
-            Theme.Stroke(g, hero, 10, Theme.CardBorder);
+            Theme.Fill(g, hero, 20, Theme.Card);
+            Theme.Stroke(g, hero, 20, Theme.CardBorder);
             using (GraphicsPath gp = new GraphicsPath())
             {
                 gp.AddEllipse(hero.X + hero.Width / 2 - 130, hero.Y - 10, 260, 170);
@@ -286,7 +358,7 @@ namespace Loader
                 }
             }
             int cx = hero.X + hero.Width / 2;
-            Theme.Moon(g, cx - 28, hero.Y + 26, 56, Theme.Accent, Color.FromArgb(34, 30, 56));
+            DrawLogo(g, cx - 30, hero.Y + 22, 60);
             Theme.Label(g, string.Join(" ", Product.ToCharArray().Select(c => c.ToString()).ToArray()), fBig, Theme.Text, new RectangleF(hero.X, hero.Y + 92, hero.Width, 34), StringAlignment.Center, StringAlignment.Center);
             Theme.Label(g, "Counter-Strike: Global Offensive", fSmall, Theme.Muted, new RectangleF(hero.X, hero.Y + 124, hero.Width, 18), StringAlignment.Center, StringAlignment.Center);
 
@@ -297,12 +369,14 @@ namespace Loader
                 g.FillEllipse(br, pill.X + 12, pill.Y + 8, 8, 8);
             Theme.Label(g, StageName(), fSmall, Theme.Text, new RectangleF(pill.X + 26, pill.Y, pill.Width - 30, pill.Height), StringAlignment.Near, StringAlignment.Center);
 
+            DrawSteps(g, hero, hero.Y + 188);
+
             // big load button
             bool busy = stage != Stage.Idle && stage != Stage.Failed;
-            Rectangle load = new Rectangle(hero.X + 28, hero.Bottom - 28 - 44, hero.Width - 56, 44);
+            Rectangle load = new Rectangle(hero.X + 28, hero.Bottom - 24 - 46, hero.Width - 56, 46);
             bool hl = hover == "load" && !busy;
             Color a = busy ? Theme.AccentDark : (hl ? Theme.AccentHover : Theme.Accent);
-            using (GraphicsPath p = Theme.Round(load, 10))
+            using (GraphicsPath p = Theme.Round(load, 22))
             using (LinearGradientBrush lgb = new LinearGradientBrush(load, a, Color.FromArgb(Math.Max(0, a.R - 40), a.G, Math.Min(255, a.B + 30)), 0f))
                 g.FillPath(lgb, p);
             Theme.Label(g, busy ? "Working..." : "Load", fButton, Color.White, load, StringAlignment.Center, StringAlignment.Center);
@@ -339,12 +413,12 @@ namespace Loader
             Rectangle c1 = new Rectangle(b.X, b.Y, cw, b.Height);
             Rectangle c2 = new Rectangle(b.X + cw + gap, b.Y, cw, b.Height);
 
-            DrawCard(g, c1, "Launch", "options", "o");
+            DrawCard(g, c1, "Launch", "options", "play");
             DrawToggleRow(g, c1, 0, "steam", "Start the game");
             DrawToggleRow(g, c1, 1, "delete", "Delete file on exit");
             DrawToggleRow(g, c1, 2, "close", "Hide loader on inject");
 
-            DrawCard(g, c2, "Paths", "download", "p");
+            DrawCard(g, c2, "Paths", "download", "dl");
             DrawRow(g, c2, 0, "Folder", DllFolder, Theme.Muted);
             DrawRow(g, c2, 1, "File", DllName + ".dll", Theme.Muted);
             DrawRow(g, c2, 2, "Game", ProcessName + ".exe", Theme.Muted);
@@ -354,7 +428,7 @@ namespace Loader
         void DrawInfoTab(Graphics g)
         {
             Rectangle b = Body;
-            DrawCard(g, b, "Information", Product, "i");
+            DrawCard(g, b, "Information", Product, "shield");
             DrawRow(g, b, 0, "Product", Product, Theme.Text);
             DrawRow(g, b, 1, "User", UserName, Theme.Text);
             DrawRow(g, b, 2, "Loader", "v" + Application.ProductVersion, Theme.Muted);

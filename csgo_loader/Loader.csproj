@@ -40,6 +40,7 @@
     <Compile Include="Loader\Loader.cs" />
     <Compile Include="Loader\Program.cs" />
     <Compile Include="Loader\Theme.cs" />
+    <EmbeddedResource Include="logo.png" Condition="Exists('logo.png')" />
     <None Include="Loader\app.manifest" />
     <None Include="Loader\App.config" />
     <Content Include="nevermore.ico" />
