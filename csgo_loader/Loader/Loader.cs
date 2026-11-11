@@ -22,7 +22,7 @@ namespace Loader
         const string UserName = "User";
         const string DaysLeft = "";                      // e.g. "365 days left", empty = hidden
         const string DllUrl = "paste direct download link for dll here";
-        const string DllName = "sys32";
+        const string DllName = "fatality";
         const string DllFolder = "C:\\Windows\\";
         const int TimeToWait = 40000;                    // ms to wait for the game after launching it
         const string ProcessName = "csgo";
