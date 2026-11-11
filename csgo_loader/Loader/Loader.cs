@@ -156,8 +156,18 @@ namespace Loader
                 g.DrawImage(logoImg, new Rectangle(x, y, size, size));
                 return;
             }
-            Theme.Fill(g, new RectangleF(x, y, size, size), size * 0.3f, Theme.Accent);
-            Theme.Moon(g, x + size * 0.2f, y + size * 0.2f, size * 0.6f, Color.White, Theme.Accent);
+            // the gradient "F" on a dark navy tile
+            Theme.Fill(g, new RectangleF(x, y, size, size), size * 0.28f, Color.FromArgb(22, 18, 52));
+            float fh = size * 0.56f, sc = fh / 528f, fw = 340f * sc;
+            float ox = x + (size - fw) / 2f, oy = y + (size - fh) / 2f;
+            PointF[] f =
+            {
+                new PointF(0, 0), new PointF(340, 0), new PointF(340, 106), new PointF(104, 106), new PointF(104, 210),
+                new PointF(278, 210), new PointF(278, 316), new PointF(104, 316), new PointF(104, 528), new PointF(0, 528)
+            };
+            for (int i = 0; i < f.Length; i++) f[i] = new PointF(ox + f[i].X * sc, oy + f[i].Y * sc);
+            using (LinearGradientBrush lg = new LinearGradientBrush(new RectangleF(ox, oy, fw, fh), Color.FromArgb(170, 32, 62), Color.FromArgb(110, 32, 120), 20f))
+                g.FillPolygon(lg, f);
         }
 
         void AddHit(string id, Rectangle r)
