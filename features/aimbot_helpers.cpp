@@ -149,6 +149,27 @@ float aimbot_helpers::get_lowest_inaccuracy( C_WeaponCSBaseGun* weapon )
 	return scoped ? wpn_data->flinaccuracystandalt : wpn_data->flinaccuracystand;
 }
 
+bool aimbot_helpers::airborne()
+{
+	// a predikalt allapot (a scan elott lefutott run_prediction utan ez a lovesi parancs allapota)
+	return !( local_player->get_flags() & FL_ONGROUND );
+}
+
+float aimbot_helpers::jumpscout_threshold( C_WeaponCSBaseGun* weapon )
+{
+	// a regi fix 0.009 padlo marad, de ha a fegyver allo pontossaga ennel rosszabb, ahhoz igazodik
+	return std::max( 0.009f, get_lowest_inaccuracy( weapon ) + 0.0035f );
+}
+
+bool aimbot_helpers::jumpscout_ready( C_WeaponCSBaseGun* weapon )
+{
+	const auto config = config::current_config( weapon );
+	if ( config->index != 1 || !config->scout_jumpshot->get<bool>() || !airborne() )
+		return false;
+
+	return weapon->get_inaccuracy() < jumpscout_threshold( weapon );
+}
+
 bool aimbot_helpers::highest_accuracy( C_WeaponCSBaseGun* weapon, bool check_landing )
 {
 	const auto id = weapon->get_weapon_id();
@@ -167,7 +188,7 @@ bool aimbot_helpers::highest_accuracy( C_WeaponCSBaseGun* weapon, bool check_lan
 		return true;
 
 	if ( config->index == 1 && config->scout_jumpshot->get<bool>() && inair )
-		return weapon->get_inaccuracy() < 0.009f;
+		return jumpscout_ready( weapon );
 
 	if ( id == WEAPON_REVOLVER )
 	{
@@ -572,9 +593,8 @@ bool aimbot_helpers::check_max_hitchance( aimbot::final_target_t& final_target )
 	if ( weapon->is_knife() )
 		return true;
 
-	if ( config->index == 1 && config->scout_jumpshot->get<bool>() && inair )
-		if ( weapon->get_inaccuracy() < 0.009f )
-			return true;
+	if ( inair && jumpscout_ready( weapon ) )
+		return true;
 
 	const auto hitchance_cfg = is_zeus ? vars::aim.zeus_hc->get<float>() : get_final_hitchance( weapon, final_target.record->m_index );
 	const auto hitchance = calc_penhc( &final_target, !final_target.record->m_dormant, true );
@@ -607,11 +627,8 @@ bool aimbot_helpers::check_hitchance( aimbot::final_target_t& final_target )
 
 	final_target.point.hitchance = hitchance;
 
-	if ( config->index == 1 && config->scout_jumpshot->get<bool>() && inair )
-	{
-		if ( weapon->get_inaccuracy() < 0.009f )
-			hitchance = 100.f;
-	}
+	if ( inair && jumpscout_ready( weapon ) )
+		hitchance = 100.f;
 
 	if ( hitchance < hitchance_cfg && !( highest_accuracy( weapon ) && hitchance >= std::min( hitchance_cfg, 83.f ) ) )
 		return false;
@@ -721,6 +738,156 @@ void aimbot_helpers::draw_debug_hitboxes( C_CSPlayer* player, matrix3x4_t* matri
 			interfaces::debug_overlay()->AddLineOverlayAlpha( pointsTransformed[ 3 ], pointsTransformed[ 7 ], color.r(), color.g(), color.b(), color.a(), true, duration );
 		}
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pontos seed ellenorzes.
+// A szerver a lovest a parancs random_seed-jebol szamolja ((seed & 255) + 1 -> RandomSeed). A hitchance 64 mintaval becsul,
+// de EZ a loves egyetlen konkret seed-je: ha az eppen mellemegy, a loves spread miss lesz. Itt kiszamoljuk a pontos iranyt, es
+// ellenorizzuk a celpont hitboxara. Az elojel-konvenciot (kozvetlen / tukrozott, mint a calc_penhc-ben) nem tudjuk biztosan,
+// ezert mindkettot kiertekeljuk, es a talalatokbol megtanuljuk, melyik josol (seed_variant).
+// ---------------------------------------------------------------------------------------------------------------------
+aimbot_helpers::seed_pred_t aimbot_helpers::check_seed( aimbot::final_target_t& target, CUserCmd* cmd )
+{
+	seed_pred_t res{};
+	res.cmdnum = cmd ? cmd->command_number : -1;
+
+	auto weapon = local_weapon;
+	if ( !weapon || !cmd || !target.record || !target.player || cmd->random_seed == 0 )
+		return res;
+
+	if ( globals::nospread || weapon->is_knife() || weapon->is_zeus() )
+		return res;
+
+	const auto id = weapon->get_weapon_id();
+	if ( id == WEAPON_REVOLVER || id == WEAPON_NEGEV || weapon->get_wpn_data()->ibullets != 1 )   // mas sorsolasi menet / tobb golyo
+		return res;
+
+	var( weapon_accuracy_nospread );
+	if ( weapon_accuracy_nospread->get_bool() )
+		return res;
+
+	globals::random_seed( ( cmd->random_seed & 255 ) + 1 );
+	const auto rand1 = globals::random_float( 0.f, 1.f );
+	const auto rand_pi = globals::random_float( 0.f, 2.f * M_PI );
+
+	const auto inaccuracy = weapon->get_inaccuracy();
+	const auto eyepos = local_player->get_eye_pos();
+	const auto angles = math::calc_angle( eyepos, target.point.point ).Clamp();
+	const auto range = weapon->get_wpn_data()->range;
+
+	Vector forward{}, right{}, up{};
+	math::angle_vectors( angles, &forward, &right, &up );
+	math::fast_vec_normalize( forward );
+	math::fast_vec_normalize( right );
+	math::fast_vec_normalize( up );
+
+	const auto spread_x = cos( rand_pi ) * rand1 * inaccuracy;
+	const auto spread_y = sin( rand_pi ) * rand1 * inaccuracy;
+
+	auto& log = player_log::get_log( target.record->m_index );
+	const auto state = log.get_dir( target.record );
+	const auto health = target.player->get_predicted_health();
+	const auto mindmg = config::current_config( weapon )->get_mindmg( target.player, target.point.highest_damage );
+
+	for ( auto variant = 0; variant < 2; variant++ )
+	{
+		auto v_spread = forward + right * spread_x + up * spread_y;
+		math::fast_vec_normalize( v_spread );
+
+		Vector end{};
+		if ( variant == 0 )
+			end = v_spread;
+		else
+		{
+			QAngle spread_view{};
+			math::vector_angles( v_spread, spread_view );
+			spread_view.NormalizeNoClamp();
+			math::angle_vectors( angles - ( spread_view - angles ), &end );
+			math::fast_vec_normalize( end );
+		}
+
+		aimbot::aimpoint_t point;
+		point.hitbox = -1;
+		point.point = eyepos + end * range;
+
+		can_hit( local_player, penetration::pen_data( target.record, state ), eyepos, &point, point.damage, true );
+
+		const auto lethal = point.damage >= ( point.penetration_points.size() > 1 ? health + 5 : health );
+		res.ok[variant] = point.damage >= 1 && point.hitgroup == target.point.hitgroup && ( point.damage >= mindmg || lethal );
+	}
+
+	res.valid = true;
+	return res;
+}
+
+void aimbot_helpers::seed_outcome( int cmdnum, bool hit )
+{
+	for ( auto it = seed_preds.begin(); it != seed_preds.end(); ++it )
+	{
+		if ( it->cmdnum != cmdnum )
+			continue;
+
+		if ( it->valid )
+			for ( auto v = 0; v < 2; v++ )
+				++seed_stat[v][it->ok[v] ? 1 : 0][hit ? 1 : 0];
+
+		seed_preds.erase( it );
+		return;
+	}
+}
+
+int aimbot_helpers::seed_variant()
+{
+	// melyik elojel-konvencio josol: a "ok" elorejelzesu loves talalati aranya tobb, mint a "nem ok"-e (min. 15-15 minta, 30 szazalekpont kulonbseg)
+	auto best = -1;
+	auto best_gap = 0.30f;
+	for ( auto v = 0; v < 2; v++ )
+	{
+		const auto ok_n = seed_stat[v][1][0] + seed_stat[v][1][1];
+		const auto bad_n = seed_stat[v][0][0] + seed_stat[v][0][1];
+		if ( ok_n < 15 || bad_n < 15 )
+			continue;
+
+		const auto gap = static_cast<float>( seed_stat[v][1][1] ) / ok_n - static_cast<float>( seed_stat[v][0][1] ) / bad_n;
+		if ( gap > best_gap )
+		{
+			best_gap = gap;
+			best = v;
+		}
+	}
+
+	return best;
+}
+
+void aimbot_helpers::seed_report()
+{
+	const auto total = seed_stat[0][0][0] + seed_stat[0][0][1] + seed_stat[0][1][0] + seed_stat[0][1][1];
+	if ( total < 10 )
+		return;
+
+	interfaces::cvar()->ConsoleColorPrintf( Color( 235, 5, 90, 255 ), xorstr_( "[fatality] " ) );
+	util::print_dev_console( true, Color( 255, 255, 255, 255 ), xorstr_( "[seed] direct: pred-ok hit/miss %d/%d, pred-fail %d/%d | mirror: pred-ok %d/%d, pred-fail %d/%d | gate variant %d\n" ),
+		seed_stat[0][1][1], seed_stat[0][1][0], seed_stat[0][0][1], seed_stat[0][0][0],
+		seed_stat[1][1][1], seed_stat[1][1][0], seed_stat[1][0][1], seed_stat[1][0][0], seed_variant() );
+}
+
+// 0: levegoben vizsgalt celpont, 1: max hitchance bukas, 2: hitchance bukas, 3: seed miatt kihagyva, 4: levegoben leadott loves, 5: kesleltetes miatt kihagyva
+void aimbot_helpers::air_note( int what )
+{
+	if ( what >= 0 && what < 8 )
+		++air_cnt[what];
+}
+
+void aimbot_helpers::air_report()
+{
+	if ( !air_cnt[0] && !air_cnt[4] )
+		return;
+
+	util::print_dev_console( true, Color( 255, 255, 255, 255 ), xorstr_( "[aimair] scan %d, maxhc-fail %d, hc-fail %d, seed-skip %d, shot %d, delay-skip %d\n" ),
+		air_cnt[0], air_cnt[1], air_cnt[2], air_cnt[3], air_cnt[4], air_cnt[5] );
+	for ( auto& v : air_cnt )
+		v = 0;
 }
 
 void aimbot_helpers::remove_spread( CUserCmd* cmd )
