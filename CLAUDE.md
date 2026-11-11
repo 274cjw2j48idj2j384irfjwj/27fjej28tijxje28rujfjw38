@@ -1104,3 +1104,17 @@ The owner speaks Hungarian. Respond in Hungarian when they write in Hungarian.
   (3) a shot at a safe point (`safety >= safety_no_roll`) teaches the stats nothing (`says_direction`); (4) the stats / evidence decay is in ticks of the real tickrate (`time_to_ticks`), it assumed 64 tick.
 - Hitscan (`features/hitscan.cpp`, `hitscan_record`): `has_safepoint` was read before it was computed (always false there), so "extra safety" (`safety_full`) always fell back to `safety_no_roll`
   and the aimbot took points that miss on the roll directions while a full safe point existed. It is computed first now (a full safety point with damage). Not tried in game.
+- Anti-aim (`features/antiaim.cpp`, owners, Nov 11 2026: "review it for bugs that make the aa worse, improve defensive and the simple aa logic for more unhittable"): `antiaim::run()` computes ONE
+  `target_angle` per outgoing packet (used for every choked/backed-up command of that packet in `run_on_send`'s `to_animate` loop, up to 18 ticks during a double tap / hide shot burst); `do_spin`
+  already compensates for this by scaling its increment by `(1 + chokedcommands)`, but the DEFENSIVE_AA random yaw/pitch override and `do_jitter`/`freestanding::do_jitter` did not: a whole burst of
+  choked ticks got the exact SAME random angle, i.e. a long flat/static run instead of real per-tick noise — the opposite of what the defensive window is for, and the worst possible window for it
+  (that's exactly when many ticks get batched). Fixed only the defensive override (self-contained, no shared state): `run_on_send` now re-rolls a fresh random yaw (+ pitch, same `!nospread` guard
+  as before) for EACH simulated command in the loop (`globals::random_seed((cmd->command_number + i * 131) % 255)`), instead of copying the single `target_angle` from `run()`. Left `do_jitter` /
+  `freestanding::do_jitter` / `do_spin`'s per-batch timing alone: `in_flip` and `target_angle` are shared with `animations.cpp`'s `predict_animation_state` (flip_fake / flip_lean sync, lean roll
+  direction), and that function already re-invokes `antiaim::run()` itself for its own forecast (backs up/restores the globals around it) rather than assuming a frozen value, so it tolerates the
+  defensive fix fine, but doing the same per-tick treatment to jitter's alternation would need a wider, untested restructure of that shared model — flagged as a follow-up, not attempted blind.
+  Also: outside DEFENSIVE_AA's own random window, yaw mode 3 ("random") is actually a static "our view + 180" base (by design, so jitter/spin/freestanding can build on it) — if the user has Jitter /
+  Spin / At target / an active freestanding direction / a manual override all off, that base never changes, which is the easiest pattern for any resolver (single fixed body yaw). Added a small
+  always-on fallback: only when yaw mode is 3 AND none of those are active AND not in the defensive window, add a tiny alternating (`in_flip`) +-4 deg wobble so "Simple AA" is never perfectly flat;
+  it steps aside immediately the moment the user turns on any of those options. Not tried in game (only `features/` compiles outside this container): judge both by whether hits drop during DT
+  bursts and whether a plain yaw-3-with-nothing-else setup still gets picked apart as easily.
