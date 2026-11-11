@@ -11,3 +11,6 @@ Edit the constants at the top of `Loader/Loader.cs`:
 
 ## Logo
 Put your logo as `logo.png` (square, transparent PNG) next to `Loader.csproj` and build: it is embedded and drawn in the header and the main card. Without it a drawn mark is used. A `logo.png` next to the exe is also picked up.
+
+## Your DLL inside the exe
+Put your dll as `cheat.dll` next to `Loader.csproj` and build: it is embedded, and Load writes it to `DllFolder` + `DllName`.dll and injects it (no download). Without `cheat.dll` the loader downloads `DllUrl` as before.

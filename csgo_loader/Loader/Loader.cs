@@ -533,18 +533,42 @@ namespace Loader
             Add(text);
         }
 
+        // cheat.dll next to Loader.csproj is embedded in the exe (see the csproj); null when there is none
+        static byte[] ReadEmbeddedDll()
+        {
+            System.Reflection.Assembly asm = System.Reflection.Assembly.GetExecutingAssembly();
+            foreach (string n in asm.GetManifestResourceNames())
+                if (n.EndsWith("cheat.dll", StringComparison.OrdinalIgnoreCase))
+                    using (Stream st = asm.GetManifestResourceStream(n))
+                    using (MemoryStream ms = new MemoryStream())
+                    {
+                        st.CopyTo(ms);
+                        return ms.ToArray();
+                    }
+            return null;
+        }
+
         async void StartLoad()
         {
             if (stage != Stage.Idle && stage != Stage.Failed) return;
             string mainpath = DllFolder + DllName + ".dll";
             try
             {
-                Set(Stage.Downloading, "Downloading...", 0.1f);
-                await Task.Run(() =>
+                byte[] embedded = ReadEmbeddedDll();
+                if (embedded != null)
                 {
-                    using (WebClient wb = new WebClient())
-                        wb.DownloadFile(DllUrl, mainpath);
-                });
+                    Set(Stage.Downloading, "Unpacking...", 0.1f);
+                    await Task.Run(() => File.WriteAllBytes(mainpath, embedded));
+                }
+                else
+                {
+                    Set(Stage.Downloading, "Downloading...", 0.1f);
+                    await Task.Run(() =>
+                    {
+                        using (WebClient wb = new WebClient())
+                            wb.DownloadFile(DllUrl, mainpath);
+                    });
+                }
 
                 if (options["steam"])
                 {
