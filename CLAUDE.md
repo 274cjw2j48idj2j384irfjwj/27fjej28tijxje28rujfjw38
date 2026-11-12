@@ -1140,3 +1140,18 @@ The owner speaks Hungarian. Respond in Hungarian when they write in Hungarian.
     structural change for no behavior gain over the current single-function `decide()`, which already carries the fixes above) — kept the current structure and spliced the new checks into it
     inline instead. Not tried in game (no compiler in this container): judge the seed-gate by whether `[seed]` hit rates separate once `seed_variant()` picks a side, and the consistency check by
     whether `[state] ... inconsistent record` ever fires on a real session (it should be rare — a real bug, not noise).
+- Fourth upload (`fatality-source-fixed-main_22.7z`, Nov 12 2026: "improve every ragebot stuff in this and resolver too"): the FIRST upload of the FULL project (not just `features/`) — `include_cheat.h`,
+  the `.sln`/`.vcxproj`, `sdk/`, `hooks/`, `lua_new/`, `menu/`, and the `ren` renderer lib (`misc/renderer/include/ren/`) all present, which also resolved the earlier confusion about why the owners'
+  own build couldn't find `d3dx9.h` / `ren/*.h` / `include_cheat.h` (none of it was ever uploaded before — not a project misconfiguration). This snapshot's `features/resolver.cpp` / `hitscan.cpp` /
+  `antiaim.cpp` / `aimbot.cpp` / `aimbot_helpers.cpp`/`.h` were an OLDER base than the three uploads above (missing every fix back through PR #276), so those six files were replaced with the already-fixed
+  `main` versions rather than re-diffed by hand; `features/resolver.h` / `player_log.h` / `animations.h` / `lag_compensation.h` / `prediction.h` / `bone_setup.h` were checked first and are identical (only
+  reformatted, no signature changes), so the swap is a drop-in. One real gap found doing that: this upload's `features/structs.h` was missing the `bool m_measured` field on `lag_record_t` that the
+  replacement `hitscan.cpp` reads (`SAFE_WHEN_UNMEASURED`, a safe-point fallback when the resolver couldn't measure the record) — without it this specific file combination would not have compiled;
+  added back (`m_unknown` and `m_measured`, matching `main`'s order).
+  Also found and fixed, with the full project visible for the first time: the owners' own `.vcxproj` already has `<ObjectFileName>$(IntDir)/%(RelativeDir)/</ObjectFileName>` set correctly on every
+  **Win32** config (this is what the earlier duplicate-`.cpp`-basename warnings were about: `features\misc.cpp` vs `hooks\misc.cpp`, `lua_new\lua\api\engine.cpp` vs `lua_new\lua\engine.cpp`, etc. are
+  all genuinely different files that happen to share a name, not stale duplicates — the fix was always this one setting, not deleting anything), but every **x64** config is an empty stub missing it,
+  still defaulting to `PrecompiledHeader: Use` with no PCH chain set up for it. Combined with raw `__asm` SSE blocks elsewhere in `features/` (inline assembly MSVC cannot compile under x64 at all,
+  only Win32) this confirms the owners were building the wrong platform: added the same `ObjectFileName` override + `NotUsing` PCH + `stdcpp20` to all four x64 `ItemDefinitionGroup`s as a safety net,
+  but the real fix is building **Win32**, not x64, unless those asm blocks get rewritten with intrinsics first. Sent back as a zip (not pushed: per the standing rule above, only `features/` is the
+  repo's concern, and the resolver/ragebot files inside it already match what just got merged into `main`).
