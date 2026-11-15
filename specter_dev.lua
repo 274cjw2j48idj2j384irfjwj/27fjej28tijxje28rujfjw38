@@ -12121,7 +12121,9 @@ LPH_NO_VIRTUALIZE(function ()
                     local hs = select(2, surface.get_text_size(c_constant.fonts.lucida , 'A'))
                     local x, y, size = 8, 5, hs
 
-                    for i=1, #list do
+                    -- backwards: table_remove shifts every later index down by one, so removing while iterating
+                    -- forward (the original here) skipped the entry that slid into the just-removed slot
+                    for i=#list, 1, -1 do
                         local notify = list[i]
 
                         if notify then
@@ -12192,7 +12194,13 @@ LPH_NO_VIRTUALIZE(function ()
 
                     if skip_line then
                         if list[#list] then
-                            list[#list].m_text = string_format('%s%s', list[#list].m_text, string_format('\a%s%s', clr:to_hex(), text_to_draw))
+                            -- an "ignore newline" marker (\0) on every call appends onto the SAME entry forever
+                            -- (a stray 'output' event with it set on every line could otherwise grow this without
+                            -- bound for the whole session); capped so it can never become a pathologically long
+                            -- string before anything downstream (gmatch / color-code parsing) touches it
+                            local joined = string_format('%s%s', list[#list].m_text, string_format('\a%s%s', clr:to_hex(), text_to_draw))
+                            if #joined > 4000 then joined = joined:sub(-4000) end
+                            list[#list].m_text = joined
                         else
                             list[#list+1] = {
                                 m_text = text_to_draw,
