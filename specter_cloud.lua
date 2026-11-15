@@ -5768,6 +5768,7 @@ LPH_NO_VIRTUALIZE(function ()
             -- Mogger flick (owners, Nov 2026, a known HvH trick: hold a full desync flick for whole seconds, only while
             -- an enemy can hurt us, so a resolver's longer window side learning never gets enough shots at one angle):
             -- off by default, not proven in game
+            config.antiaimbot.hdr_mogger = mui.header(mui.CONTENT, "↻", "Mogger flick")
             config.antiaimbot.mogger = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Mogger flick\n(on peek)")
                 :record("antiaimbot", "mogger"):save()
 
@@ -14549,6 +14550,13 @@ LPH_NO_VIRTUALIZE(function ()
                     if AA.anti_brute:get() then
                         AA.anti_brute_triggers:display()
                         AA.anti_brute_indicator:display()
+                    end
+
+                    AA.hdr_mogger:display()
+                    AA.mogger:display()
+                    if AA.mogger:get() then
+                        AA.mogger_hold_min:display()
+                        AA.mogger_hold_max:display()
                     end
 
                     AA.hdr_manual:display()
