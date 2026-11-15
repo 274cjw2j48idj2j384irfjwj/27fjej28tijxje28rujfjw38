@@ -5765,6 +5765,18 @@ LPH_NO_VIRTUALIZE(function ()
                 :record("antiaimbot", "anti_brute_indicator"):save()
             pcall(function() config.antiaimbot.anti_brute_indicator:set(true) end)
 
+            -- Mogger flick (owners, Nov 2026, a known HvH trick: hold a full desync flick for whole seconds, only while
+            -- an enemy can hurt us, so a resolver's longer window side learning never gets enough shots at one angle):
+            -- off by default, not proven in game
+            config.antiaimbot.mogger = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Mogger flick\n(on peek)")
+                :record("antiaimbot", "mogger"):save()
+
+            config.antiaimbot.mogger_hold_min = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Hold min\nmogger", 200, 3000, 1000, true, "ms")
+                :record("antiaimbot", "mogger_hold_min"):save()
+
+            config.antiaimbot.mogger_hold_max = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Hold max\nmogger", 200, 5000, 2500, true, "ms")
+                :record("antiaimbot", "mogger_hold_max"):save()
+
             config.antiaimbot.backtrack_optimization = menu.new_item(ui.new_checkbox, "AA", "Other", "Backtrack optimization\nlegacy")
                 :record("antiaimbot", "backtrack_optimization")
                 :save()
@@ -7224,6 +7236,49 @@ LPH_NO_VIRTUALIZE(function ()
                     end
                 end
 
+                --- "Mogger flick" (owners, Nov 2026: an HvH anti-aim trick seen in the wild - reportedly very hard to
+                -- hit when done right: abuses the existing full-desync flick, but holds it for WHOLE SECONDS instead
+                -- of packets, and only while an enemy can currently hurt us (player.peeking, the same flag the "On
+                -- peek" defensive trigger uses). A resolver's per-packet jitter detection sees no jitter at all (the
+                -- angle sits still for a second or more, which looks like a static / legit player, not like AA), and
+                -- its longer window side learning (hit / miss stats over several shots at the same angle) never gets
+                -- enough shots before the angle changes again to commit to a side. Off while nobody can hit us: it
+                -- costs nothing and never fights the active preset's own look outside an engagement. A random full
+                -- hold ([min, max] ms, default 1-2.5 s per the owners) + a fresh random side + offset every time it
+                -- elapses; a fresh peek after a quiet moment starts a new flick at once rather than resuming a stale
+                -- one. Skipped under legit / manual / warmup antiaim, safe head and avoid backstab (those are safety
+                -- overrides, never fought) and under "On peek" defensive (that writes cmd.yaw directly as the very
+                -- last word regardless of what instance.yaw_offset says, so it always wins when it triggers - the
+                -- two are alternatives for the same moment, not meant to stack). Not proven in game (no shot logs
+                -- for this specific feature yet): judge it by the hit rate on us while it is on vs off.
+                antiaimbot.mogger = {} do
+                    local mg = antiaimbot.mogger
+                    mg.yaw, mg.side, mg.next_flick = 0, 1, 0
+
+                    function mg:apply(instance)
+                        if not config.antiaimbot.mogger:get() then return false end
+                        if not player.peeking then
+                            self.next_flick = 0   -- the next peek starts a fresh flick at once, never a stale hold
+                            return false
+                        end
+
+                        local now = globals.realtime()
+                        if now >= self.next_flick then
+                            self.side = client.random_int(0, 1) == 0 and 1 or -1
+                            self.yaw = client.random_int(30, 58) * self.side
+
+                            local hold_a = config.antiaimbot.mogger_hold_min:get()
+                            local hold_b = config.antiaimbot.mogger_hold_max:get()
+                            local hold_ms = client.random_int(c_math.min(hold_a, hold_b), c_math.max(hold_a, hold_b))
+                            self.next_flick = now + hold_ms / 1000
+                        end
+
+                        instance.yaw_offset = c_math.normalize_yaw(self.yaw)
+                        instance.body_yaw_type, instance.body_yaw_value = 'Static', self.side
+                        return true
+                    end
+                end
+
                 antiaimbot.main.debug = {}
 
                 function antiaimbot.main:run(cmd, me, wpn)
@@ -7330,6 +7385,14 @@ LPH_NO_VIRTUALIZE(function ()
                         if config.antiaimbot.defensive_aa:get() and not avoid_backstab then
                             antiaimbot.main.debug.defensive = {antiaimbot.defensive:run(instance, cmd, me, wpn, is_forcing, triggered_defensive or false)}
                         end
+                    end
+
+                    -- Mogger flick: never fights a safety override (legit / manual / warmup antiaim, safe head, avoid
+                    -- backstab); "On peek" defensive still wins when it triggers (it writes cmd.yaw directly, after this)
+                    if not antiaimbot.main.debug.legit_antiaim and not antiaimbot.main.debug.manual_antiaim
+                        and not antiaimbot.main.debug.warmup_antiaim and not antiaimbot.main.debug.safe_head
+                        and not antiaimbot.main.debug.avoid_backstab then
+                        antiaimbot.main.debug.mogger = antiaimbot.mogger:apply(instance)
                     end
 
                     antiaimbot.ideal_tick.run(instance)
