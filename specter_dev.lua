@@ -3058,14 +3058,16 @@ LPH_NO_VIRTUALIZE(function ()
         -- placed with the page you configure on the left and the navigation on the right (where Fake lag is)
         -- "Anti-aimbot angles 2" (owners, Nov 16 2026: a real in-game "stack overflow" that kept recurring, suspected to be
         -- gamesense's own per-native-group item cap near ~200: one logical group had carried 211 of our ~255 LUA-tab items,
-        -- all piling into the single native LUA-tab box "A") is the second half of those call sites, moved to a THIRD
-        -- native box "C" so no single native group holds more than ~110 items any more. `item.group` (set at creation) is
-        -- never read again after menu.new_item returns, so which logical/native group an item lands in has zero effect on
-        -- the custom page layout (hand-curated, display() calls list exact items) - purely a native-placement rebalance,
-        -- not proven in game yet: if the overflow stops, this was it; if not, it is cleared too and the real cap is
-        -- elsewhere (see the Mogger flick revert note above for the previous ruled-out suspect).
+        -- all piling into the single native LUA-tab box "A") is the second half of those call sites, moved to native box
+        -- "B" instead (A: ~106, B: ~148 now; the LUA tab only has these TWO real native boxes - a made-up third one, "C",
+        -- was tried first and made `ui.new_*` throw "bad argument #2 to 'fn' (invalid argument)" at load, worse than the
+        -- overflow: `tab="LUA"` groups are NOT free-form, unlike the real "AA" tab's three named groups). `item.group`
+        -- (set at creation) is never read again after menu.new_item returns, so which logical/native group an item lands
+        -- in has zero effect on the custom page layout (hand-curated, display() calls list exact items) - purely a
+        -- native-placement rebalance, not proven in game yet: if the overflow stops, this was it; if not, it is cleared
+        -- too and the real cap is elsewhere (see the Mogger flick revert note above for the previous ruled-out suspect).
         local PLACE = {
-            LUA = { tab = "LUA", ["Anti-aimbot angles"] = "A", ["Anti-aimbot angles 2"] = "C", ["Fake lag"] = "B", ["Other"] = "B" },
+            LUA = { tab = "LUA", ["Anti-aimbot angles"] = "A", ["Anti-aimbot angles 2"] = "B", ["Fake lag"] = "B", ["Other"] = "B" },
             AA = { tab = "AA", ["Anti-aimbot angles"] = "Anti-aimbot angles", ["Anti-aimbot angles 2"] = "Other", ["Fake lag"] = "Fake lag", ["Other"] = "Other" },
         }
 
