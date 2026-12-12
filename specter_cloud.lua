@@ -3229,19 +3229,9 @@ LPH_NO_VIRTUALIZE(function ()
         -- items are written against the AA tab's three boxes:
         --   "Anti-aimbot angles" = page content, "Fake lag" = navigation, "Other" = the page's side panel
         -- placed with the page you configure on the left and the navigation on the right (where Fake lag is)
-        -- "Anti-aimbot angles 2" (owners, Nov 16 2026: a real in-game "stack overflow" that kept recurring, suspected to be
-        -- gamesense's own per-native-group item cap near ~200: one logical group had carried 211 of our ~255 LUA-tab items,
-        -- all piling into the single native LUA-tab box "A") is the second half of those call sites, moved to native box
-        -- "B" instead (A: ~106, B: ~148 now; the LUA tab only has these TWO real native boxes - a made-up third one, "C",
-        -- was tried first and made `ui.new_*` throw "bad argument #2 to 'fn' (invalid argument)" at load, worse than the
-        -- overflow: `tab="LUA"` groups are NOT free-form, unlike the real "AA" tab's three named groups). `item.group`
-        -- (set at creation) is never read again after menu.new_item returns, so which logical/native group an item lands
-        -- in has zero effect on the custom page layout (hand-curated, display() calls list exact items) - purely a
-        -- native-placement rebalance, not proven in game yet: if the overflow stops, this was it; if not, it is cleared
-        -- too and the real cap is elsewhere (see the Mogger flick revert note above for the previous ruled-out suspect).
         local PLACE = {
-            LUA = { tab = "LUA", ["Anti-aimbot angles"] = "A", ["Anti-aimbot angles 2"] = "B", ["Fake lag"] = "B", ["Other"] = "B" },
-            AA = { tab = "AA", ["Anti-aimbot angles"] = "Anti-aimbot angles", ["Anti-aimbot angles 2"] = "Other", ["Fake lag"] = "Fake lag", ["Other"] = "Other" },
+            LUA = { tab = "LUA", ["Anti-aimbot angles"] = "A", ["Fake lag"] = "B", ["Other"] = "B" },
+            AA = { tab = "AA", ["Anti-aimbot angles"] = "Anti-aimbot angles", ["Fake lag"] = "Fake lag", ["Other"] = "Other" },
         }
 
         -- the gamesense tab / container an item really goes to
@@ -8035,31 +8025,31 @@ LPH_NO_VIRTUALIZE(function ()
                         :record("defensive", table_concat { "DEF", "::", state, "::YawSpeed" })
                         :save()
 
-                    this.yaw_left = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", table_concat { "•  Left", "\n", "DEF", state }, -180, 180, 0, true, "°", 1)
+                    this.yaw_left = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", table_concat { "•  Left", "\n", "DEF", state }, -180, 180, 0, true, "°", 1)
                         :record("defensive", table_concat { "DEF", "::", state, "::YawLeft" })
                         :save()
-                    this.yaw_right = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", table_concat { "•  Right", "\n", "DEF", state }, -180, 180, 0, true, "°", 1)
+                    this.yaw_right = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", table_concat { "•  Right", "\n", "DEF", state }, -180, 180, 0, true, "°", 1)
                         :record("defensive", table_concat { "DEF", "::", state, "::YawRight" })
                         :save()
 
-                    this.yaw_left_start = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", table_concat { "•  Left start", "\n", "DEF", state }, -180, 180, 0, true, "°", 1)
+                    this.yaw_left_start = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", table_concat { "•  Left start", "\n", "DEF", state }, -180, 180, 0, true, "°", 1)
                         :record("defensive", table_concat { "DEF", "::", state, "::YawLeftStart" })
                         :save()
-                    this.yaw_left_target = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", table_concat { "•  Left target", "\n", "DEF", state }, -180, 180, 0, true, "°", 1)
+                    this.yaw_left_target = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", table_concat { "•  Left target", "\n", "DEF", state }, -180, 180, 0, true, "°", 1)
                         :record("defensive", table_concat { "DEF", "::", state, "::YawLeftTarget" })
                         :save()
 
-                    this.yaw_right_start = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", table_concat { "•  Right start", "\n", "DEF", state }, -180, 180, 0, true, "°", 1)
+                    this.yaw_right_start = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", table_concat { "•  Right start", "\n", "DEF", state }, -180, 180, 0, true, "°", 1)
                         :record("defensive", table_concat { "DEF", "::", state, "::YawRightStart" })
                         :save()
-                    this.yaw_right_target = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", table_concat { "•  Right target", "\n", "DEF", state }, -180, 180, 0, true, "°", 1)
+                    this.yaw_right_target = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", table_concat { "•  Right target", "\n", "DEF", state }, -180, 180, 0, true, "°", 1)
                         :record("defensive", table_concat { "DEF", "::", state, "::YawRightTarget" })
                         :save()
 
-                    this.yaw_delay = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", table_concat { "•  Delay", "\n", "DEF", state }, 1, 8, 6, true, "t", 1)
+                    this.yaw_delay = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", table_concat { "•  Delay", "\n", "DEF", state }, 1, 8, 6, true, "t", 1)
                         :record("defensive", table_concat { "DEF", "::", state, "::YawDelay" })
                         :save()
-                    this.yaw_randomize = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", table_concat { "•  Randomize", "\n", "DEF", state }, 0, 180, 0, true, "°", 1, { [0] = "Off" })
+                    this.yaw_randomize = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", table_concat { "•  Randomize", "\n", "DEF", state }, 0, 180, 0, true, "°", 1, { [0] = "Off" })
                         :record("defensive", table_concat { "DEF", "::", state, "::YawRandomize" })
                         :save()
 
@@ -8304,21 +8294,21 @@ LPH_NO_VIRTUALIZE(function ()
     ---
     local visuals do
         config.visuals = {} do
-            config.visuals.indicators = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Crosshair Indicators")
+            config.visuals.indicators = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Crosshair Indicators")
                 :record("visuals", "indicators"):save()
 
-            config.visuals.indicator_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles 2", "\nindicator_color", 100, 150, 255, 255)
+            config.visuals.indicator_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles", "\nindicator_color", 100, 150, 255, 255)
                 :record("visuals", "indicator_color")
                 :save()
             -- custom gradient: the crosshair indicators sweep between the first and this second color
-            config.visuals.indicator_gradient = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "•  Gradient color\nindicators")
+            config.visuals.indicator_gradient = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "•  Gradient color\nindicators")
                 :record("visuals", "indicator_gradient"):save()
-            config.visuals.indicator_color2 = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles 2", "\nindicator_color2", 255, 120, 200, 255)
+            config.visuals.indicator_color2 = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles", "\nindicator_color2", 255, 120, 200, 255)
                 :record("visuals", "indicator_color2"):save()
-            config.visuals.indicator_gradient_speed = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "•  Gradient speed\nindicators", 1, 20, 6)
+            config.visuals.indicator_gradient_speed = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Gradient speed\nindicators", 1, 20, 6)
                 :record("visuals", "indicator_gradient_speed"):save()
 
-            config.visuals.indicator_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles 2", "•  Style\nindicators", {
+            config.visuals.indicator_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles", "•  Style\nindicators", {
                 "Specter",
                 "Nova",
                 "Modern",
@@ -8326,20 +8316,20 @@ LPH_NO_VIRTUALIZE(function ()
                 "Renewed"
             }):record("visuals", "indicator_style"):save()
 
-            config.visuals.nova_elements = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles 2", "•  Elements\nnova", {
+            config.visuals.nova_elements = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles", "•  Elements\nnova", {
                 "Halo", "Brand", "State", "Binds", "Defensive"
             }):record("visuals", "nova_elements"):save()
             pcall(function() config.visuals.nova_elements:set({ "Halo", "Brand", "State", "Binds", "Defensive" }) end)
 
-            config.visuals.indicator_renewed_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles 2", "•  Renewed color\nindicators", 255, 255, 255, 255)
+            config.visuals.indicator_renewed_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles", "•  Renewed color\nindicators", 255, 255, 255, 255)
                 :record("visuals", "indicator_renewed_color")
                 :save()
 
-            config.visuals.indicator_vertical_offset = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "•  Vertical offset\nindicators", 20, 100, 10, true, "px")
+            config.visuals.indicator_vertical_offset = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Vertical offset\nindicators", 20, 100, 10, true, "px")
                 :record("visuals", "indicator_vertical_offset")
                 :save()
 
-            config.visuals.indicator_options = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles 2", "•  Settings\nindicators", {
+            config.visuals.indicator_options = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles", "•  Settings\nindicators", {
                 "Velocity modifier",
                 "Adjust while scoped",
                 "Alter alpha while scoped",
@@ -8347,19 +8337,19 @@ LPH_NO_VIRTUALIZE(function ()
             }):record("visuals", "indicator_options"):save()
 
 
-            config.visuals.custom_scope = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Custom Scope Overlay")
+            config.visuals.custom_scope = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Custom Scope Overlay")
                 :record("visuals", "custom_scope"):save()
-            config.visuals.custom_scope_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles 2", "\ncustom_scope_color", 255, 255, 255, 255)
+            config.visuals.custom_scope_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles", "\ncustom_scope_color", 255, 255, 255, 255)
                 :record("visuals", "custom_scope_color"):save()
-            config.visuals.custom_scope_length = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "•  Length\nscope", 10, 400, 120, true, "px")
+            config.visuals.custom_scope_length = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Length\nscope", 10, 400, 120, true, "px")
                 :record("visuals", "custom_scope_length"):save()
-            config.visuals.custom_scope_gap = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "•  Gap\nscope", 0, 150, 10, true, "px")
+            config.visuals.custom_scope_gap = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Gap\nscope", 0, 150, 10, true, "px")
                 :record("visuals", "custom_scope_gap"):save()
-            config.visuals.custom_scope_thickness = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "•  Thickness\nscope", 1, 5, 1, true, "px")
+            config.visuals.custom_scope_thickness = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Thickness\nscope", 1, 5, 1, true, "px")
                 :record("visuals", "custom_scope_thickness"):save()
-            config.visuals.custom_scope_speed = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "•  Animation speed\nscope", 1, 30, 12)
+            config.visuals.custom_scope_speed = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Animation speed\nscope", 1, 30, 12)
                 :record("visuals", "custom_scope_speed"):save()
-            config.visuals.custom_scope_options = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles 2", "•  Settings\nscope", {
+            config.visuals.custom_scope_options = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles", "•  Settings\nscope", {
                 "Gradient",
                 "Invert gradient",
                 "Animate",
@@ -8468,42 +8458,42 @@ LPH_NO_VIRTUALIZE(function ()
 
                 set_cb("shutdown", function() pcall(release) end)
             end
-            config.visuals.watermark = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Watermark")
+            config.visuals.watermark = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Watermark")
                 :record("visuals", "watermark"):save()
-            config.visuals.watermark_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles 2", "\nwatermark_color", 180, 160, 255, 255)
+            config.visuals.watermark_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles", "\nwatermark_color", 180, 160, 255, 255)
                 :record("visuals", "watermark_color"):save()
-            config.visuals.watermark_fields = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles 2", "•  Fields\nwatermark", {
+            config.visuals.watermark_fields = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles", "•  Fields\nwatermark", {
                 "Username", "FPS", "Ping", "Tickrate", "Time"
             }):record("visuals", "watermark_fields"):save()
-            config.visuals.watermark_position = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles 2", "•  Position\nwatermark", {
+            config.visuals.watermark_position = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles", "•  Position\nwatermark", {
                 "Top right", "Top left", "Bottom center", "Custom (drag)"
             }):record("visuals", "watermark_position"):save()
-            config.visuals.watermark_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles 2", "•  Style\nwatermark", {
+            config.visuals.watermark_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles", "•  Style\nwatermark", {
                 "Minimal", "Split", "Glass", "Neon"
             }):record("visuals", "watermark_style"):save()
-            config.visuals.watermark_effects = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles 2", "•  Effects\nwatermark", {
+            config.visuals.watermark_effects = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles", "•  Effects\nwatermark", {
                 "Glow", "Animated line", "Shadow", "Icons"
             }):record("visuals", "watermark_effects"):save()
-            config.visuals.watermark_x = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "\nwatermark_x", 0, 1000, 850, false)
+            config.visuals.watermark_x = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "\nwatermark_x", 0, 1000, 850, false)
                 :record("visuals", "watermark_x"):save()
-            config.visuals.watermark_y = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "\nwatermark_y", 0, 1000, 12, false)
+            config.visuals.watermark_y = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "\nwatermark_y", 0, 1000, 12, false)
                 :record("visuals", "watermark_y"):save()
             pcall(function() config.visuals.watermark:set(true) end)
             pcall(function() config.visuals.watermark_fields:set({"Username", "FPS", "Ping", "Time"}) end)
             pcall(function() config.visuals.watermark_effects:set({"Glow", "Animated line", "Shadow"}) end)
 
             config.visuals.hdr_hitlog = mui.header(mui.CONTENT, "✉", "Hitlog")
-            config.visuals.hitlog = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Screen Hitlog")
+            config.visuals.hitlog = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Screen Hitlog")
                 :record("visuals", "hitlog_screen"):save()
-            config.visuals.hitlog_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles 2", "•  Style\nhitlog", {
+            config.visuals.hitlog_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles", "•  Style\nhitlog", {
                 "Cards", "Minimal", "Compact", "Glass", "Neon", "Stacked", "Crosshair", "Killfeed"
             }):record("visuals", "hitlog_style"):save()
-            config.visuals.hitlog_show = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles 2", "•  Show\nhitlog", {
+            config.visuals.hitlog_show = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles", "•  Show\nhitlog", {
                 "Hits", "Headshots", "Kills", "Misses", "Utility", "Evaded"
             }):record("visuals", "hitlog_show"):save()
-            config.visuals.hitlog_duration = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "•  Duration\nhitlog", 2, 10, 5, true, "s")
+            config.visuals.hitlog_duration = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Duration\nhitlog", 2, 10, 5, true, "s")
                 :record("visuals", "hitlog_duration"):save()
-            config.visuals.hitlog_max = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "•  Max entries\nhitlog", 3, 10, 6, true)
+            config.visuals.hitlog_max = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Max entries\nhitlog", 3, 10, 6, true)
                 :record("visuals", "hitlog_max"):save()
 
             config.visuals.hitlog_color_keys = {
@@ -8518,17 +8508,17 @@ LPH_NO_VIRTUALIZE(function ()
             }
             config.visuals.hitlog_colors, config.visuals.hitlog_color_labels = {}, {}
             for _, c in ipairs(config.visuals.hitlog_color_keys) do
-                config.visuals.hitlog_color_labels[c[1]] = menu.new_item(ui.new_label, "AA", "Anti-aimbot angles 2", "•  " .. c[2] .. " color")
+                config.visuals.hitlog_color_labels[c[1]] = menu.new_item(ui.new_label, "AA", "Anti-aimbot angles", "•  " .. c[2] .. " color")
                     :config_ignore()
-                config.visuals.hitlog_colors[c[1]] = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles 2", "\nhitlog_color_" .. c[1], c[3], c[4], c[5], 255)
+                config.visuals.hitlog_colors[c[1]] = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles", "\nhitlog_color_" .. c[1], c[3], c[4], c[5], 255)
                     :record("visuals", "hitlog_color_" .. c[1]):save()
             end
 
-            config.visuals.hitlog_x = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "\nhitlog_x", 0, 1000, 500, false)
+            config.visuals.hitlog_x = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "\nhitlog_x", 0, 1000, 500, false)
                 :record("visuals", "hitlog_x"):save()
-            config.visuals.hitlog_y = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "\nhitlog_y", 0, 1000, 600, false)
+            config.visuals.hitlog_y = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "\nhitlog_y", 0, 1000, 600, false)
                 :record("visuals", "hitlog_y"):save()
-            config.visuals.hitlog_reset = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles 2", "Reset position\nhitlog", function () end)
+            config.visuals.hitlog_reset = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles", "Reset position\nhitlog", function () end)
                 :config_ignore()
             config.visuals.hitlog_reset:set_callback(function()
                 config.visuals.hitlog_x:set(500)
@@ -8542,33 +8532,33 @@ LPH_NO_VIRTUALIZE(function ()
             --- Keybinds & spectators panels
             ---
             config.visuals.hdr_lists = mui.header(mui.CONTENT, "☰", "Lists")
-            config.visuals.keybinds = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Keybinds List")
+            config.visuals.keybinds = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Keybinds List")
                 :record("visuals", "keybinds"):save()
-            config.visuals.spectators = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Spectators List")
+            config.visuals.spectators = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Spectators List")
                 :record("visuals", "spectators"):save()
-            config.visuals.panels_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles 2", "\npanels_color", 180, 160, 255, 255)
+            config.visuals.panels_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles", "\npanels_color", 180, 160, 255, 255)
                 :record("visuals", "panels_color"):save()
-            config.visuals.panels_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles 2", "•  Style\nlists", {
+            config.visuals.panels_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles", "•  Style\nlists", {
                 "Specter", "Glass", "Minimal"
             }):record("visuals", "panels_style"):save()
-            config.visuals.panels_options = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles 2", "•  Settings\nlists", {
+            config.visuals.panels_options = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles", "•  Settings\nlists", {
                 "Show mode", "Show values", "Hide always-on", "Show while dead", "Lua binds", "Glow"
             }):record("visuals", "panels_options"):save()
-            config.visuals.keybinds_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles 2", "•  Keybinds style\nlists", {
+            config.visuals.keybinds_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles", "•  Keybinds style\nlists", {
                 "Pills icons", "Pills classic", "Pills gradient", "Like spectators"
             }):record("visuals", "keybinds_style"):save()
-            config.visuals.keybinds_box = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles 2", "•  Keybinds box\nlists", {
+            config.visuals.keybinds_box = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles", "•  Keybinds box\nlists", {
                 "Faint", "Transparent", "None"
             }):record("visuals", "keybinds_box"):save()
-            config.visuals.keybinds_x = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "\nkeybinds_x", 0, 1000, 12, false)
+            config.visuals.keybinds_x = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "\nkeybinds_x", 0, 1000, 12, false)
                 :record("visuals", "keybinds_x"):save()
-            config.visuals.keybinds_y = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "\nkeybinds_y", 0, 1000, 420, false)
+            config.visuals.keybinds_y = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "\nkeybinds_y", 0, 1000, 420, false)
                 :record("visuals", "keybinds_y"):save()
-            config.visuals.spectators_x = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "\nspectators_x", 0, 1000, 12, false)
+            config.visuals.spectators_x = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "\nspectators_x", 0, 1000, 12, false)
                 :record("visuals", "spectators_x"):save()
-            config.visuals.spectators_y = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "\nspectators_y", 0, 1000, 620, false)
+            config.visuals.spectators_y = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "\nspectators_y", 0, 1000, 620, false)
                 :record("visuals", "spectators_y"):save()
-            config.visuals.panels_reset = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles 2", "Reset position\nlists", function () end)
+            config.visuals.panels_reset = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles", "Reset position\nlists", function () end)
                 :config_ignore()
             config.visuals.panels_reset:set_callback(function()
                 config.visuals.keybinds_x:set(12); config.visuals.keybinds_y:set(420)
@@ -9509,49 +9499,49 @@ LPH_NO_VIRTUALIZE(function ()
                     end
                 end)
             end
-            config.visuals.damage_marker = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Damage Marker")
+            config.visuals.damage_marker = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Damage Marker")
                 :record("visuals", "damage_marker")
                 :save()
 
-            config.visuals.damage_marker_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles 2", "\ndamage_marker", 100, 150, 255, 255)
+            config.visuals.damage_marker_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles", "\ndamage_marker", 100, 150, 255, 255)
                 :record("visuals", "damage_marker_color")
                 :save()
 
-            config.visuals.r8_indicator = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "R8 Indicator")
+            config.visuals.r8_indicator = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "R8 Indicator")
                 :record("visuals", "r8_indicator")
                 :save()
 
-            config.visuals.r8_indicator_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles 2", "\nr8_indicator", 100, 150, 255, 255)
+            config.visuals.r8_indicator_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles", "\nr8_indicator", 100, 150, 255, 255)
                 :record("visuals", "r8_indicator_color")
                 :save()
 
-            config.visuals.manual_arrows = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Manual Arrows")
+            config.visuals.manual_arrows = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Manual Arrows")
                 :record("visuals", "manual_arrows")
                 :save()
 
-            config.visuals.manual_arrows_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles 2", "\nmanual_arrows", 77, 77, 77, 255)
+            config.visuals.manual_arrows_color = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles", "\nmanual_arrows", 77, 77, 77, 255)
                 :record("visuals", "manual_arrows_color")
                 :save()
 
-            config.visuals.manual_arrows_accent = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles 2", "•  Accent\narrows", 100, 150, 255, 255)
+            config.visuals.manual_arrows_accent = menu.new_item(ui.new_color_picker, "AA", "Anti-aimbot angles", "•  Accent\narrows", 100, 150, 255, 255)
                 :record("visuals", "manual_arrows_accent")
                 :save()
 
-            config.visuals.manual_arrows_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles 2", "•  Style\narrows", {
+            config.visuals.manual_arrows_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles", "•  Style\narrows", {
                 "Triangles",
                 "Symbols #1",
                 "Symbols #2",
                 "Symbols #3"
             }):record("visuals", "manual_arrows_style"):save()
 
-            config.visuals.manual_arrows_options = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles 2", "•  Settings\narrows", {
+            config.visuals.manual_arrows_options = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles", "•  Settings\narrows", {
                 "Hide while scoped"
             }):record("visuals", "manual_arrows_options"):save()
 
-            config.visuals.manual_arrows_size = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "•  Size\narrows", 5, 100, 10, true, "px")
+            config.visuals.manual_arrows_size = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Size\narrows", 5, 100, 10, true, "px")
                 :record("visuals", "manual_arrows_size")
                 :save()
-                config.visuals.manual_arrows_offset = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "•  Offset\narrows", 0, 100, 15, true, "px")
+                config.visuals.manual_arrows_offset = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Offset\narrows", 0, 100, 15, true, "px")
                     :record("visuals", "manual_arrows_offset")
                     :save()
 
@@ -11381,36 +11371,36 @@ LPH_NO_VIRTUALIZE(function ()
             end
 
             config.miscellaneous.hdr_social = mui.header(mui.CONTENT, "☺", "Social & tweaks")
-            config.miscellaneous.clantag = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Clan Tag")
+            config.miscellaneous.clantag = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Clan Tag")
                 :record("miscellaneous", "clantag")
                 :save()
 
-            config.miscellaneous.presence = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Show as Specter user")
+            config.miscellaneous.presence = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Show as Specter user")
                 :record("miscellaneous", "presence")
                 :save()
 
-            config.miscellaneous.users = menu.new_item(ui.new_listbox, "AA", "Anti-aimbot angles 2", "\nspecter_users", {})
+            config.miscellaneous.users = menu.new_item(ui.new_listbox, "AA", "Anti-aimbot angles", "\nspecter_users", {})
                 :config_ignore()
 
-            config.miscellaneous.clantag_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles 2", "•  Style\nclantag", {"Scrolling", "Glitch"})
+            config.miscellaneous.clantag_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles", "•  Style\nclantag", {"Scrolling", "Glitch"})
                 :record("miscellaneous", "clantag_style")
                 :save()
 
-            config.miscellaneous.cheat_tweaks = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Cheat Tweaks")
+            config.miscellaneous.cheat_tweaks = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Cheat Tweaks")
                 :record("miscellaneous", "cheat_tweaks")
                 :save()
 
-            config.miscellaneous.cheat_tweaks_list = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles 2", "•  List\ncheat_tweaks", {
+            config.miscellaneous.cheat_tweaks_list = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles", "•  List\ncheat_tweaks", {
                 "Uncharge helper",
                 "Super toss on grenade release",
                 "Allow crouch on fakeduck"
             }):record("miscellaneous", "cheat_tweaks_list"):save()
 
-            config.miscellaneous.automatic_tp = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Auto Teleport")
+            config.miscellaneous.automatic_tp = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Auto Teleport")
                 :record("miscellaneous", "automatic_tp")
                 :save()
 
-            config.miscellaneous.automatic_tp_weapons = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles 2", "•  Weapons\nautomatic_tp", {
+            config.miscellaneous.automatic_tp_weapons = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles", "•  Weapons\nautomatic_tp", {
                 "Auto",
                 "Scout",
                 "AWP",
@@ -11420,17 +11410,17 @@ LPH_NO_VIRTUALIZE(function ()
             }):record("miscellaneous", "automatic_tp_weapons"):save()
 
             -- off: no teleport while our crosshair is on the threat (the double tap is kept for the shot)
-            config.miscellaneous.automatic_tp_cross = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "•  Allow on crosshair\nautomatic_tp")
+            config.miscellaneous.automatic_tp_cross = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "•  Allow on crosshair\nautomatic_tp")
                 :record("miscellaneous", "automatic_tp_cross"):save()
-            config.miscellaneous.automatic_tp_delay = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "•  Delay\nautomatic_tp", 1, 6, 2, true, "t", 1)
+            config.miscellaneous.automatic_tp_delay = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Delay\nautomatic_tp", 1, 6, 2, true, "t", 1)
                 :record("miscellaneous", "automatic_tp_delay")
                 :save()
 
-            config.miscellaneous.trashtalk = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Trash Talk")
+            config.miscellaneous.trashtalk = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Trash Talk")
                 :record("miscellaneous", "trashtalk")
                 :save()
 
-            config.miscellaneous.killsay = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Kill Say")
+            config.miscellaneous.killsay = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Kill Say")
                 :record("miscellaneous", "killsay")
                 :save()
 
@@ -11449,16 +11439,16 @@ LPH_NO_VIRTUALIZE(function ()
 
 
             config.miscellaneous.hdr_utility = mui.header(mui.CONTENT, "⚙", "Utility")
-            config.miscellaneous.console_filter = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Console Filter")
+            config.miscellaneous.console_filter = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Console Filter")
                 :record("miscellaneous", "console_filter")
                 :save()
 
-            config.miscellaneous.aspect_mode = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles 2", "Aspect Ratio", {
+            config.miscellaneous.aspect_mode = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles", "Aspect Ratio", {
                 "Off", "4:3", "5:4", "16:10", "16:9", "21:9", "Custom"
             }):record("miscellaneous", "aspect_mode"):save()
-            config.miscellaneous.aspect_ratio = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "•  Custom\naspect", 50, 250, 133, true, "", 0.01)
+            config.miscellaneous.aspect_ratio = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Custom\naspect", 50, 250, 133, true, "", 0.01)
                 :record("miscellaneous", "aspect_custom"):save()
-            config.miscellaneous.thirdperson_dist = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "Thirdperson Distance", 0, 250, 150, true, "px")
+            config.miscellaneous.thirdperson_dist = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "Thirdperson Distance", 0, 250, 150, true, "px")
                 :record("miscellaneous", "thirdperson_dist"):save()
 
             do
@@ -11485,21 +11475,21 @@ LPH_NO_VIRTUALIZE(function ()
                 end)
             end
 
-            config.miscellaneous.autobuy = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Buy Bot")
+            config.miscellaneous.autobuy = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Buy Bot")
                 :record("miscellaneous", "autobuy"):save()
-            config.miscellaneous.autobuy_primary = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles 2", "•  Primary\nbuybot", {"Off", "Autosniper", "AWP", "Scout", "AK-47", "M4A4", "M4A1-S", "Galil AR", "FAMAS", "SG 553", "AUG"})
+            config.miscellaneous.autobuy_primary = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles", "•  Primary\nbuybot", {"Off", "Autosniper", "AWP", "Scout", "AK-47", "M4A4", "M4A1-S", "Galil AR", "FAMAS", "SG 553", "AUG"})
                 :record("miscellaneous", "autobuy_primary"):save()
-            config.miscellaneous.autobuy_secondary = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles 2", "•  Secondary\nbuybot", {"Off", "Heavy Pistol", "Dual Berettas", "P250", "Five-SeveN", "Tec-9", "CZ75-Auto"})
+            config.miscellaneous.autobuy_secondary = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles", "•  Secondary\nbuybot", {"Off", "Heavy Pistol", "Dual Berettas", "P250", "Five-SeveN", "Tec-9", "CZ75-Auto"})
                 :record("miscellaneous", "autobuy_secondary"):save()
-            config.miscellaneous.autobuy_utility = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles 2", "•  Utility\nbuybot", {"Kevlar", "Kevlar + Helmet", "Defuse Kit", "Grenade", "Smoke", "Flashbang", "Molotov", "Incendiary", "Decoy", "Zeus"})
+            config.miscellaneous.autobuy_utility = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles", "•  Utility\nbuybot", {"Kevlar", "Kevlar + Helmet", "Defuse Kit", "Grenade", "Smoke", "Flashbang", "Molotov", "Incendiary", "Decoy", "Zeus"})
                 :record("miscellaneous", "autobuy_utility"):save()
 
-            config.miscellaneous.anti_zeus = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Anti-Zeus / Knife")
+            config.miscellaneous.anti_zeus = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Anti-Zeus / Knife")
                 :record("miscellaneous", "anti_zeus"):save()
             -- FPS booster: engine settings that cost frames and give nothing in HvH (restored when switched off / unloaded)
-            config.miscellaneous.fps_boost = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "FPS Booster")
+            config.miscellaneous.fps_boost = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "FPS Booster")
                 :record("miscellaneous", "fps_boost"):save()
-            config.miscellaneous.fps_boost_list = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles 2", "•  Optimizations\nfps_boost", {
+            config.miscellaneous.fps_boost_list = menu.new_item(ui.new_multiselect, "AA", "Anti-aimbot angles", "•  Optimizations\nfps_boost", {
                 "Disable dynamic lighting", "Disable shadows", "Disable ragdolls", "Multi-core rendering", "Disable bloom",
                 "Disable particles", "Reduce breakables", "Fix chams color"
             }):record("miscellaneous", "fps_boost_list"):save()
@@ -11562,7 +11552,7 @@ LPH_NO_VIRTUALIZE(function ()
                     end
                 end)
             end
-            config.miscellaneous.anti_zeus_distance = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles 2", "•  Distance\nanti_zeus", 200, 900, 500, true, " units", 1)
+            config.miscellaneous.anti_zeus_distance = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Distance\nanti_zeus", 200, 900, 500, true, " units", 1)
                 :record("miscellaneous", "anti_zeus_distance"):save()
 
             config.miscellaneous.jumpscout = menu.new_item(ui.new_checkbox, "AA", "Other", "Advanced Jumpscout")
@@ -13233,7 +13223,7 @@ LPH_NO_VIRTUALIZE(function ()
     ---
     local settings do
         config.presets = {} do
-            config.presets.list = menu.new_item(ui.new_listbox, "AA", "Anti-aimbot angles 2", "\nloadouts_list", {})
+            config.presets.list = menu.new_item(ui.new_listbox, "AA", "Anti-aimbot angles", "\nloadouts_list", {})
                 :config_ignore()
             config.presets.selected = mui.row(mui.CONTENT, "✎", "Selected", function()
                 local name = config.presets.name and c_string.trim(tostring(config.presets.name:rawget() or "")) or ""
@@ -13246,20 +13236,20 @@ LPH_NO_VIRTUALIZE(function ()
             config.presets.create = menu.new_item(ui.new_button, "AA", "Other", "Create\nloadout", function () end)
                 :config_ignore()
 
-            config.presets.load = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles 2", "Load\nloadout", function () end)
+            config.presets.load = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles", "Load\nloadout", function () end)
                 :config_ignore()
-            config.presets.save = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles 2", "Save\nloadout", function () end)
+            config.presets.save = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles", "Save\nloadout", function () end)
                 :config_ignore()
-            config.presets.remove = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles 2", "Delete\nloadout", function () end)
+            config.presets.remove = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles", "Delete\nloadout", function () end)
                 :config_ignore()
             config.presets.import = menu.new_item(ui.new_button, "AA", "Other", "Import\nloadout", function () end)
                 :config_ignore()
-            config.presets.export = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles 2", "Export\nloadout", function () end)
+            config.presets.export = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles", "Export\nloadout", function () end)
                 :config_ignore()
             -- cloud: the loadouts everyone shared are in the same list, "☁ name  by user"
-            config.presets.share = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles 2", "☁ Share to cloud", function () end)
+            config.presets.share = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles", "☁ Share to cloud", function () end)
                 :config_ignore()
-            config.presets.refresh = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles 2", "☁ Refresh cloud", function () end)
+            config.presets.refresh = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles", "☁ Refresh cloud", function () end)
                 :config_ignore()
             config.presets.cloud_msg = "press Refresh cloud to see the shared loadouts"
             config.presets.cloud_status = mui.label(mui.CONTENT, function() return mui.D .. "      " .. config.presets.cloud_msg end)
@@ -13268,24 +13258,24 @@ LPH_NO_VIRTUALIZE(function ()
         config.settings = {} do
             config.settings.gap = mui.spacer(mui.CONTENT)
             config.settings.label = mui.header(mui.CONTENT, "⇅", "Full Config")
-            config.settings.import = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles 2", "Import from clipboard", function () end)
+            config.settings.import = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles", "Import from clipboard", function () end)
                 :config_ignore()
-            config.settings.export = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles 2", "Export to clipboard", function () end)
+            config.settings.export = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles", "Export to clipboard", function () end)
                 :config_ignore()
-            config.settings.builtin = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles 2", "Reset to defaults", function () end)
+            config.settings.builtin = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles", "Reset to defaults", function () end)
                 :config_ignore()
-            config.settings.default_aa = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles 2", "Load default anti-aim", function () end)
+            config.settings.default_aa = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles", "Load default anti-aim", function () end)
                 :config_ignore()
-            config.settings.save = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles 2", "Save now", function () end)
+            config.settings.save = menu.new_item(ui.new_button, "AA", "Anti-aimbot angles", "Save now", function () end)
                 :config_ignore()
-            config.settings.autosave = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Auto-save")
+            config.settings.autosave = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Auto-save")
                 :record("global", "autosave"):save()
             pcall(function() config.settings.autosave:set(true) end)
 
             -- LUA tab or AA tab; stored outside the configs, applied on the next load
             config.settings.general_gap = mui.spacer(mui.CONTENT)
             config.settings.general = mui.header(mui.CONTENT, "⚙", "General")
-            config.settings.location = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles 2", "Menu location", { "LUA tab", "AA tab (top)" })
+            config.settings.location = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles", "Menu location", { "LUA tab", "AA tab (top)" })
                 :config_ignore()
             pcall(config.settings.location.set, config.settings.location, menu.location == "AA" and "AA tab (top)" or "LUA tab")
             config.settings.location_hint = mui.hint(mui.CONTENT, "moves after reloading the script")
@@ -13967,7 +13957,7 @@ LPH_NO_VIRTUALIZE(function ()
             user.name = custom ~= "" and custom:sub(1, 24) or user.real_name
         end
 
-        config.global.public_mode = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles 2", "Public Mode")
+        config.global.public_mode = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Public Mode")
             :record("global", "public_mode"):save()
 
         if config.global.public_mode:get() == nil then
