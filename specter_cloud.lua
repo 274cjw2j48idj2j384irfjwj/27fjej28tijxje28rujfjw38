@@ -7237,41 +7237,36 @@ LPH_NO_VIRTUALIZE(function ()
                     end
                 end
 
-                --- "Mogger flick" (owners, Nov 2026: an HvH anti-aim trick seen in the wild - corrected spec: "works
-                -- like ultra fast jitter WITH jitter flick", not a static hold - only while an enemy can currently
-                -- hurt us (player.peeking, the same flag the "On peek" defensive trigger uses). Two layers stacked:
-                -- (1) an ULTRA FAST jitter - the yaw flips side every SINGLE sent packet (faster than any existing
-                -- jitter type here: Delay/Flick/Sway hold for 1+ packets, this holds for none), so a resolver never
-                -- sees the same angle on two consecutive records to measure from; (2) a "flick" on top of that: the
-                -- jitter's own magnitude + base side gets re-rolled to a brand new random full-desync value every
-                -- [min, max] ms (default 1-2.5 s), so even a resolver that DOES learn to track fast jitter (the
-                -- jitter detectors documented under Resolver above exist specifically for this) only gets a second
-                -- or two of data before the thing it learned is wrong again. Off while nobody can hit us: it costs
-                -- nothing and never fights the active preset's own look outside an engagement; a fresh peek after a
-                -- quiet moment starts a new flick at once rather than resuming a stale one. Deliberately does NOT
-                -- touch instance.body_yaw_type/value: the body side stays whatever run_preset's own per-packet coin
-                -- flip (DECORRELATE_BODY, body_side()) already set - correlating it with this jitter would recreate
-                -- the exact "side follows the yaw offset" bug the body side decorrelation was built to kill (history
-                -- in the Anti-aim: body yaw side section above: a resolver that learns that rule hits every shot).
-                -- Skipped under legit / manual / warmup antiaim, safe head and avoid backstab (those are safety
+                --- "Mogger flick" (owners, Nov 2026: an HvH anti-aim trick seen in the wild - reportedly very hard to
+                -- hit when done right: abuses the existing full-desync flick, but holds it for WHOLE SECONDS instead
+                -- of packets, and only while an enemy can currently hurt us (player.peeking, the same flag the "On
+                -- peek" defensive trigger uses). A resolver's per-packet jitter detection sees no jitter at all (the
+                -- angle sits still for a second or more, which looks like a static / legit player, not like AA), and
+                -- its longer window side learning (hit / miss stats over several shots at the same angle) never gets
+                -- enough shots before the angle changes again to commit to a side. Off while nobody can hit us: it
+                -- costs nothing and never fights the active preset's own look outside an engagement. A random full
+                -- hold ([min, max] ms, default 1-2.5 s per the owners) + a fresh random side + offset every time it
+                -- elapses; a fresh peek after a quiet moment starts a new flick at once rather than resuming a stale
+                -- one. Skipped under legit / manual / warmup antiaim, safe head and avoid backstab (those are safety
                 -- overrides, never fought) and under "On peek" defensive (that writes cmd.yaw directly as the very
                 -- last word regardless of what instance.yaw_offset says, so it always wins when it triggers - the
                 -- two are alternatives for the same moment, not meant to stack). Not proven in game (no shot logs
                 -- for this specific feature yet): judge it by the hit rate on us while it is on vs off.
                 antiaimbot.mogger = {} do
                     local mg = antiaimbot.mogger
-                    mg.yaw, mg.next_flick, mg.jitter_side, mg.last_packet = 0, 0, 1, -1
+                    mg.yaw, mg.side, mg.next_flick = 0, 1, 0
 
                     function mg:apply(instance)
                         if not config.antiaimbot.mogger:get() then return false end
                         if not player.peeking then
-                            self.next_flick = 0   -- the next peek starts a fresh flick at once, never a stale one
+                            self.next_flick = 0   -- the next peek starts a fresh flick at once, never a stale hold
                             return false
                         end
 
                         local now = globals.realtime()
                         if now >= self.next_flick then
-                            self.yaw = client.random_int(30, 58) * (client.random_int(0, 1) == 0 and 1 or -1)
+                            self.side = client.random_int(0, 1) == 0 and 1 or -1
+                            self.yaw = client.random_int(30, 58) * self.side
 
                             local hold_a = config.antiaimbot.mogger_hold_min:get()
                             local hold_b = config.antiaimbot.mogger_hold_max:get()
@@ -7279,13 +7274,8 @@ LPH_NO_VIRTUALIZE(function ()
                             self.next_flick = now + hold_ms / 1000
                         end
 
-                        -- ultra fast jitter: a fresh flip every SENT packet, never the same side twice in a row
-                        if player.packets ~= self.last_packet then
-                            self.last_packet = player.packets
-                            self.jitter_side = -self.jitter_side
-                        end
-
-                        instance.yaw_offset = c_math.normalize_yaw(self.yaw * self.jitter_side)
+                        instance.yaw_offset = c_math.normalize_yaw(self.yaw)
+                        instance.body_yaw_type, instance.body_yaw_value = 'Static', self.side
                         return true
                     end
                 end
