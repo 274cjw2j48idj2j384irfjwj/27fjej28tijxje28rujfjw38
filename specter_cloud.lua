@@ -199,28 +199,11 @@ end
 local function set_cb(event, fn)
     perf.count[event] = (perf.count[event] or 0) + 1
     local slot = perf.slot(event .. "#" .. perf.count[event])
-    local busy, warned = false, false
     client.set_event_callback(event, function(...)
-        -- a callback that the game / a ui write calls again while it is still running would nest until the Lua stack
-        -- overflows ("stack overflow" the moment double tap was switched on): the nested call is dropped and said once
-        if busy then
-            if not warned then
-                warned = true
-                client.error_log("[specter] " .. event .. " was called again from inside itself: the nested call is skipped")
-            end
-            return
-        end
-        busy = true
-        local ok, a, b, c
-        if not perf.on then
-            ok, a, b, c = pcall(fn, ...)
-        else
-            local t = perf.clock()
-            ok, a, b, c = pcall(fn, ...)
-            slot.us, slot.n = slot.us + (perf.clock() - t), slot.n + 1
-        end
-        busy = false
-        if not ok then error(a, 0) end
+        if not perf.on then return fn(...) end
+        local t = perf.clock()
+        local a, b, c = fn(...)
+        slot.us, slot.n = slot.us + (perf.clock() - t), slot.n + 1
         return a, b, c
     end)
 end
@@ -3025,7 +3008,6 @@ LPH_NO_VIRTUALIZE(function ()
 
         local data = { }
         local written = { }
-        local writing = false   -- a ui write that ends up in override again (a ui callback) is dropped, not nested
 
         local function get_value(ref)
             if type(ref) == "table" then
@@ -3088,10 +3070,7 @@ LPH_NO_VIRTUALIZE(function ()
                 if same then return end
             end
 
-            if writing then return end
-            writing = true
             pcall(ui.set, ref, unpack(args))
-            writing = false
             args.n, args.t = #args, now
             written[ref] = args
         end
@@ -3104,12 +3083,8 @@ LPH_NO_VIRTUALIZE(function ()
                 return
             end
 
-            local saved = data[ref]
+            pcall(ui.set, ref, unpack(data[ref]))
             data[ref] = nil
-            if writing then return end
-            writing = true
-            pcall(ui.set, ref, unpack(saved))
-            writing = false
         end
     end
 
@@ -5790,19 +5765,6 @@ LPH_NO_VIRTUALIZE(function ()
                 :record("antiaimbot", "anti_brute_indicator"):save()
             pcall(function() config.antiaimbot.anti_brute_indicator:set(true) end)
 
-            -- Mogger flick (owners, Nov 2026, a known HvH trick: hold a full desync flick for whole seconds, only while
-            -- an enemy can hurt us, so a resolver's longer window side learning never gets enough shots at one angle):
-            -- off by default, not proven in game
-            config.antiaimbot.hdr_mogger = mui.header(mui.CONTENT, "↻", "Mogger flick")
-            config.antiaimbot.mogger = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Mogger flick\n(on peek)")
-                :record("antiaimbot", "mogger"):save()
-
-            config.antiaimbot.mogger_hold_min = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Hold min\nmogger", 200, 3000, 1000, true, "ms")
-                :record("antiaimbot", "mogger_hold_min"):save()
-
-            config.antiaimbot.mogger_hold_max = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Hold max\nmogger", 200, 5000, 2500, true, "ms")
-                :record("antiaimbot", "mogger_hold_max"):save()
-
             config.antiaimbot.backtrack_optimization = menu.new_item(ui.new_checkbox, "AA", "Other", "Backtrack optimization\nlegacy")
                 :record("antiaimbot", "backtrack_optimization")
                 :save()
@@ -7262,59 +7224,6 @@ LPH_NO_VIRTUALIZE(function ()
                     end
                 end
 
-                --- "Mogger flick" (owners, Nov 2026: an HvH anti-aim trick seen in the wild - corrected spec: "works
-                -- like ultra fast jitter WITH jitter flick", not a static hold - only while an enemy can currently
-                -- hurt us (player.peeking, the same flag the "On peek" defensive trigger uses). Two layers stacked:
-                -- (1) an ULTRA FAST jitter - the yaw flips side every SINGLE sent packet (faster than any existing
-                -- jitter type here: Delay/Flick/Sway hold for 1+ packets, this holds for none), so a resolver never
-                -- sees the same angle on two consecutive records to measure from; (2) a "flick" on top of that: the
-                -- jitter's own magnitude + base side gets re-rolled to a brand new random full-desync value every
-                -- [min, max] ms (default 1-2.5 s), so even a resolver that DOES learn to track fast jitter (the
-                -- jitter detectors documented under Resolver above exist specifically for this) only gets a second
-                -- or two of data before the thing it learned is wrong again. Off while nobody can hit us: it costs
-                -- nothing and never fights the active preset's own look outside an engagement; a fresh peek after a
-                -- quiet moment starts a new flick at once rather than resuming a stale one. Deliberately does NOT
-                -- touch instance.body_yaw_type/value: the body side stays whatever run_preset's own per-packet coin
-                -- flip (DECORRELATE_BODY, body_side()) already set - correlating it with this jitter would recreate
-                -- the exact "side follows the yaw offset" bug the body side decorrelation was built to kill (history
-                -- in the Anti-aim: body yaw side section above: a resolver that learns that rule hits every shot).
-                -- Skipped under legit / manual / warmup antiaim, safe head and avoid backstab (those are safety
-                -- overrides, never fought) and under "On peek" defensive (that writes cmd.yaw directly as the very
-                -- last word regardless of what instance.yaw_offset says, so it always wins when it triggers - the
-                -- two are alternatives for the same moment, not meant to stack). Not proven in game (no shot logs
-                -- for this specific feature yet): judge it by the hit rate on us while it is on vs off.
-                antiaimbot.mogger = {} do
-                    local mg = antiaimbot.mogger
-                    mg.yaw, mg.next_flick, mg.jitter_side, mg.last_packet = 0, 0, 1, -1
-
-                    function mg:apply(instance)
-                        if not config.antiaimbot.mogger:get() then return false end
-                        if not player.peeking then
-                            self.next_flick = 0   -- the next peek starts a fresh flick at once, never a stale one
-                            return false
-                        end
-
-                        local now = globals.realtime()
-                        if now >= self.next_flick then
-                            self.yaw = client.random_int(30, 58) * (client.random_int(0, 1) == 0 and 1 or -1)
-
-                            local hold_a = config.antiaimbot.mogger_hold_min:get()
-                            local hold_b = config.antiaimbot.mogger_hold_max:get()
-                            local hold_ms = client.random_int(c_math.min(hold_a, hold_b), c_math.max(hold_a, hold_b))
-                            self.next_flick = now + hold_ms / 1000
-                        end
-
-                        -- ultra fast jitter: a fresh flip every SENT packet, never the same side twice in a row
-                        if player.packets ~= self.last_packet then
-                            self.last_packet = player.packets
-                            self.jitter_side = -self.jitter_side
-                        end
-
-                        instance.yaw_offset = c_math.normalize_yaw(self.yaw * self.jitter_side)
-                        return true
-                    end
-                end
-
                 antiaimbot.main.debug = {}
 
                 function antiaimbot.main:run(cmd, me, wpn)
@@ -7421,14 +7330,6 @@ LPH_NO_VIRTUALIZE(function ()
                         if config.antiaimbot.defensive_aa:get() and not avoid_backstab then
                             antiaimbot.main.debug.defensive = {antiaimbot.defensive:run(instance, cmd, me, wpn, is_forcing, triggered_defensive or false)}
                         end
-                    end
-
-                    -- Mogger flick: never fights a safety override (legit / manual / warmup antiaim, safe head, avoid
-                    -- backstab); "On peek" defensive still wins when it triggers (it writes cmd.yaw directly, after this)
-                    if not antiaimbot.main.debug.legit_antiaim and not antiaimbot.main.debug.manual_antiaim
-                        and not antiaimbot.main.debug.warmup_antiaim and not antiaimbot.main.debug.safe_head
-                        and not antiaimbot.main.debug.avoid_backstab then
-                        antiaimbot.main.debug.mogger = antiaimbot.mogger:apply(instance)
                     end
 
                     antiaimbot.ideal_tick.run(instance)
@@ -12319,9 +12220,7 @@ LPH_NO_VIRTUALIZE(function ()
                     local hs = select(2, surface.get_text_size(c_constant.fonts.lucida , 'A'))
                     local x, y, size = 8, 5, hs
 
-                    -- backwards: table_remove shifts every later index down by one, so removing while iterating
-                    -- forward (the original here) skipped the entry that slid into the just-removed slot
-                    for i=#list, 1, -1 do
+                    for i=1, #list do
                         local notify = list[i]
 
                         if notify then
@@ -12392,13 +12291,7 @@ LPH_NO_VIRTUALIZE(function ()
 
                     if skip_line then
                         if list[#list] then
-                            -- an "ignore newline" marker (\0) on every call appends onto the SAME entry forever
-                            -- (a stray 'output' event with it set on every line could otherwise grow this without
-                            -- bound for the whole session); capped so it can never become a pathologically long
-                            -- string before anything downstream (gmatch / color-code parsing) touches it
-                            local joined = string_format('%s%s', list[#list].m_text, string_format('\a%s%s', clr:to_hex(), text_to_draw))
-                            if #joined > 4000 then joined = joined:sub(-4000) end
-                            list[#list].m_text = joined
+                            list[#list].m_text = string_format('%s%s', list[#list].m_text, string_format('\a%s%s', clr:to_hex(), text_to_draw))
                         else
                             list[#list+1] = {
                                 m_text = text_to_draw,
@@ -14593,13 +14486,6 @@ LPH_NO_VIRTUALIZE(function ()
                     if AA.anti_brute:get() then
                         AA.anti_brute_triggers:display()
                         AA.anti_brute_indicator:display()
-                    end
-
-                    AA.hdr_mogger:display()
-                    AA.mogger:display()
-                    if AA.mogger:get() then
-                        AA.mogger_hold_min:display()
-                        AA.mogger_hold_max:display()
                     end
 
                     AA.hdr_manual:display()
