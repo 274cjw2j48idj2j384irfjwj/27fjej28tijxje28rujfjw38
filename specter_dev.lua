@@ -161,11 +161,28 @@ end
 local function set_cb(event, fn)
     perf.count[event] = (perf.count[event] or 0) + 1
     local slot = perf.slot(event .. "#" .. perf.count[event])
+    local busy, warned = false, false
     client.set_event_callback(event, function(...)
-        if not perf.on then return fn(...) end
-        local t = perf.clock()
-        local a, b, c = fn(...)
-        slot.us, slot.n = slot.us + (perf.clock() - t), slot.n + 1
+        -- a callback that the game / a ui write calls again while it is still running would nest until the Lua stack
+        -- overflows ("stack overflow" the moment double tap was switched on): the nested call is dropped and said once
+        if busy then
+            if not warned then
+                warned = true
+                client.error_log("[specter] " .. event .. " was called again from inside itself: the nested call is skipped")
+            end
+            return
+        end
+        busy = true
+        local ok, a, b, c
+        if not perf.on then
+            ok, a, b, c = pcall(fn, ...)
+        else
+            local t = perf.clock()
+            ok, a, b, c = pcall(fn, ...)
+            slot.us, slot.n = slot.us + (perf.clock() - t), slot.n + 1
+        end
+        busy = false
+        if not ok then error(a, 0) end
         return a, b, c
     end)
 end
@@ -2835,6 +2852,7 @@ LPH_NO_VIRTUALIZE(function ()
 
         local data = { }
         local written = { }
+        local writing = false   -- a ui write that ends up in override again (a ui callback) is dropped, not nested
 
         local function get_value(ref)
             if type(ref) == "table" then
@@ -2897,7 +2915,10 @@ LPH_NO_VIRTUALIZE(function ()
                 if same then return end
             end
 
+            if writing then return end
+            writing = true
             pcall(ui.set, ref, unpack(args))
+            writing = false
             args.n, args.t = #args, now
             written[ref] = args
         end
@@ -2910,8 +2931,12 @@ LPH_NO_VIRTUALIZE(function ()
                 return
             end
 
-            pcall(ui.set, ref, unpack(data[ref]))
+            local saved = data[ref]
             data[ref] = nil
+            if writing then return end
+            writing = true
+            pcall(ui.set, ref, unpack(saved))
+            writing = false
         end
     end
 
