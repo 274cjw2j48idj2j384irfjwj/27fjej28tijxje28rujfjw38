@@ -128,7 +128,7 @@ do
         for i = 1, #perf.slots do perf.slots[i].n, perf.slots[i].us = 0, 0 end
         perf.t0, perf.f0, perf.k0 = globals.realtime(), globals.framecount(), globals.tickcount()
         perf.on = true
-        client.color_log(180, 160, 255, "specter  \0")
+        client.color_log(180, 160, 255, "specter \194\183 \0")
         client.color_log(255, 255, 255, string.format("measuring for %d s: play normally (move, shoot, peek)", seconds))
         client.delay_call(seconds, function()
             perf.on = false
@@ -141,7 +141,7 @@ do
                 if sl.n > 0 then rows[#rows + 1] = sl end
             end
             table.sort(rows, function(a, b) return a.us > b.us end)
-            client.color_log(180, 160, 255, "specter  \0")
+            client.color_log(180, 160, 255, "specter \194\183 \0")
             client.color_log(255, 255, 255, string.format("%.0f fps, %.0f tick/s over %.1f s; script time per second, per callback:", fps, tps, dur))
             local out = { kind = "perf", t = client.unix_time(), dur = dur, fps = fps, tps = tps, cb = {} }
             local total = 0
@@ -161,11 +161,28 @@ end
 local function set_cb(event, fn)
     perf.count[event] = (perf.count[event] or 0) + 1
     local slot = perf.slot(event .. "#" .. perf.count[event])
+    local busy, warned = false, false
     client.set_event_callback(event, function(...)
-        if not perf.on then return fn(...) end
-        local t = perf.clock()
-        local a, b, c = fn(...)
-        slot.us, slot.n = slot.us + (perf.clock() - t), slot.n + 1
+        -- a callback that the game / a ui write calls again while it is still running would nest until the Lua stack
+        -- overflows ("stack overflow" the moment double tap was switched on): the nested call is dropped and said once
+        if busy then
+            if not warned then
+                warned = true
+                client.error_log("[specter] " .. event .. " was called again from inside itself: the nested call is skipped")
+            end
+            return
+        end
+        busy = true
+        local ok, a, b, c
+        if not perf.on then
+            ok, a, b, c = pcall(fn, ...)
+        else
+            local t = perf.clock()
+            ok, a, b, c = pcall(fn, ...)
+            slot.us, slot.n = slot.us + (perf.clock() - t), slot.n + 1
+        end
+        busy = false
+        if not ok then error(a, 0) end
         return a, b, c
     end)
 end
@@ -203,7 +220,7 @@ set_cb("paint", function()
         run("entity.hitbox_position", 300, function() entity.hitbox_position(me, 0) end)
         if x then run("client.trace_line", 500, function() client.trace_line(me, x, y, z + 50, x, y, z - 200) end) end
     end
-    client.color_log(180, 160, 255, "specter  \0")
+    client.color_log(180, 160, 255, "specter \194\183 \0")
     client.color_log(255, 255, 255, "api call cost (microseconds per call):")
     local out = { kind = "bench", t = client.unix_time(), api = {} }
     for i = 1, #res do
@@ -467,18 +484,60 @@ LPH_NO_VIRTUALIZE(function ()
         end
 
         c_logger = {} do
-            c_logger.log = (function (format, ...)
-                client.color_log(180, 160, 255, 'specter  \1\0')
-                client.color_log(61, 212, 197, ('[%02d:%02d:%02d] \1\0'):format(client.system_time()))
-                client.color_log(255, 255, 255, format:format(...))
-            end)
+            -- the console look of the Primordial lua (owners, Oct 2026): "specter" in the watermark colour, a " · " in a
+            -- colour of the purple / blue gradient, the text grey and the values of the line white (an error: the text red)
+            local DOTS = {
+                { 255, 113, 237 }, { 239, 126, 249 }, { 222, 138, 255 }, { 204, 148, 255 }, { 187, 157, 255 },
+                { 171, 165, 255 }, { 156, 172, 255 }, { 144, 178, 255 }, { 134, 184, 255 }, { 128, 188, 255 },
+                { 168, 0, 255 }, { 151, 25, 255 }, { 134, 50, 255 }, { 116, 76, 255 }, { 99, 101, 255 },
+            }
 
-            c_logger.log_error = (function (format, ...)
-                client.color_log(180, 160, 255, 'specter  \1\0')
-                client.color_log(61, 212, 197, ('[%02d:%02d:%02d] \1\0'):format(client.system_time()))
-                client.color_log(255, 0, 255, format:format(...))
-            end)
+            c_logger.dot = function()
+                local d = DOTS[client.random_int(1, #DOTS)]
+                return d[1], d[2], d[3]
+            end
 
+            c_logger.accent = function()
+                local ok, r, g, b = pcall(function() return config.visuals.watermark_color:get() end)
+                if ok and type(r) == "number" then return r, g, b end
+                return 180, 160, 255
+            end
+
+            local function line(tr, tg, tb, format, ...)
+                local args, n, pos, out = { ... }, 0, 1, {}
+                local r, g, b = c_logger.accent()
+                out[1] = { 'specter', r, g, b }
+                local dr, dg, db = c_logger.dot()
+                out[2] = { ' \194\183 ', dr, dg, db }
+                format = tostring(format)
+                while true do
+                    local s, e = format:find('%%[%-%+ #0]*%d*%.?%d*[%a%%]', pos)
+                    if not s then break end
+                    if s > pos then out[#out + 1] = { format:sub(pos, s - 1), tr, tg, tb } end
+                    local spec = format:sub(s, e)
+                    if spec == '%%' then
+                        out[#out + 1] = { '%', tr, tg, tb }
+                    else
+                        n = n + 1
+                        local ok, v = pcall(string.format, spec, args[n])
+                        out[#out + 1] = { ok and v or tostring(args[n]), 255, 255, 255 }
+                    end
+                    pos = e + 1
+                end
+                if pos <= #format then out[#out + 1] = { format:sub(pos), tr, tg, tb } end
+                for i = 1, #out do
+                    local p = out[i]
+                    client.color_log(p[2], p[3], p[4], p[1] .. (i < #out and '\0' or ''))
+                end
+            end
+
+            c_logger.log = function(format, ...)
+                line(168, 168, 168, format, ...)
+            end
+
+            c_logger.log_error = function(format, ...)
+                line(255, 130, 130, format, ...)
+            end
         end
 
         c_table = {} do
@@ -2793,6 +2852,7 @@ LPH_NO_VIRTUALIZE(function ()
 
         local data = { }
         local written = { }
+        local writing = false   -- a ui write that ends up in override again (a ui callback) is dropped, not nested
 
         local function get_value(ref)
             if type(ref) == "table" then
@@ -2855,7 +2915,10 @@ LPH_NO_VIRTUALIZE(function ()
                 if same then return end
             end
 
+            if writing then return end
+            writing = true
             pcall(ui.set, ref, unpack(args))
+            writing = false
             args.n, args.t = #args, now
             written[ref] = args
         end
@@ -2868,8 +2931,12 @@ LPH_NO_VIRTUALIZE(function ()
                 return
             end
 
-            pcall(ui.set, ref, unpack(data[ref]))
+            local saved = data[ref]
             data[ref] = nil
+            if writing then return end
+            writing = true
+            pcall(ui.set, ref, unpack(saved))
+            writing = false
         end
     end
 
@@ -4494,8 +4561,7 @@ LPH_NO_VIRTUALIZE(function ()
             -- every memory read goes through these: when a vtable / signature is not found (a game or gamesense update) the
             -- helper gives nil and its users fall back to the gamesense api, the script never stops on it
             local function ffi_note(what)
-                client.color_log(255, 160, 90, "[specter] ffi: " .. what .. " not found, using the gamesense api for it\0")
-                client.color_log(255, 255, 255, " ")
+                c_logger.log_error("ffi: %s not found, using the gamesense api for it", what)
             end
             local function find_sig(module, sig)
                 local ok, addr = pcall(client.find_signature, module, sig)
@@ -4605,8 +4671,7 @@ LPH_NO_VIRTUALIZE(function ()
                     if bad >= 30 then
                         dead = true
                         resolver.read_layer6 = nil
-                        client.color_log(255, 120, 120, "[specter] resolver: animation layers look wrong, layer reading is off\0")
-                        client.color_log(255, 255, 255, " ")
+                        c_logger.log_error("resolver: animation layers look wrong, layer reading is off")
                     end
                     return nil
                 end
@@ -5551,6 +5616,19 @@ LPH_NO_VIRTUALIZE(function ()
             config.antiaimbot.anti_brute_indicator = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "•  Crosshair indicator\nanti_brute")
                 :record("antiaimbot", "anti_brute_indicator"):save()
             pcall(function() config.antiaimbot.anti_brute_indicator:set(true) end)
+
+            -- Mogger flick (owners, Nov 2026, a known HvH trick: hold a full desync flick for whole seconds, only while
+            -- an enemy can hurt us, so a resolver's longer window side learning never gets enough shots at one angle):
+            -- off by default, not proven in game
+            config.antiaimbot.hdr_mogger = mui.header(mui.CONTENT, "↻", "Mogger flick")
+            config.antiaimbot.mogger = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Mogger flick\n(on peek)")
+                :record("antiaimbot", "mogger"):save()
+
+            config.antiaimbot.mogger_hold_min = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Hold min\nmogger", 200, 3000, 1000, true, "ms")
+                :record("antiaimbot", "mogger_hold_min"):save()
+
+            config.antiaimbot.mogger_hold_max = menu.new_item(ui.new_slider, "AA", "Anti-aimbot angles", "•  Hold max\nmogger", 200, 5000, 2500, true, "ms")
+                :record("antiaimbot", "mogger_hold_max"):save()
 
             config.antiaimbot.backtrack_optimization = menu.new_item(ui.new_checkbox, "AA", "Other", "Backtrack optimization\nlegacy")
                 :record("antiaimbot", "backtrack_optimization")
@@ -7011,6 +7089,59 @@ LPH_NO_VIRTUALIZE(function ()
                     end
                 end
 
+                --- "Mogger flick" (owners, Nov 2026: an HvH anti-aim trick seen in the wild - corrected spec: "works
+                -- like ultra fast jitter WITH jitter flick", not a static hold - only while an enemy can currently
+                -- hurt us (player.peeking, the same flag the "On peek" defensive trigger uses). Two layers stacked:
+                -- (1) an ULTRA FAST jitter - the yaw flips side every SINGLE sent packet (faster than any existing
+                -- jitter type here: Delay/Flick/Sway hold for 1+ packets, this holds for none), so a resolver never
+                -- sees the same angle on two consecutive records to measure from; (2) a "flick" on top of that: the
+                -- jitter's own magnitude + base side gets re-rolled to a brand new random full-desync value every
+                -- [min, max] ms (default 1-2.5 s), so even a resolver that DOES learn to track fast jitter (the
+                -- jitter detectors documented under Resolver above exist specifically for this) only gets a second
+                -- or two of data before the thing it learned is wrong again. Off while nobody can hit us: it costs
+                -- nothing and never fights the active preset's own look outside an engagement; a fresh peek after a
+                -- quiet moment starts a new flick at once rather than resuming a stale one. Deliberately does NOT
+                -- touch instance.body_yaw_type/value: the body side stays whatever run_preset's own per-packet coin
+                -- flip (DECORRELATE_BODY, body_side()) already set - correlating it with this jitter would recreate
+                -- the exact "side follows the yaw offset" bug the body side decorrelation was built to kill (history
+                -- in the Anti-aim: body yaw side section above: a resolver that learns that rule hits every shot).
+                -- Skipped under legit / manual / warmup antiaim, safe head and avoid backstab (those are safety
+                -- overrides, never fought) and under "On peek" defensive (that writes cmd.yaw directly as the very
+                -- last word regardless of what instance.yaw_offset says, so it always wins when it triggers - the
+                -- two are alternatives for the same moment, not meant to stack). Not proven in game (no shot logs
+                -- for this specific feature yet): judge it by the hit rate on us while it is on vs off.
+                antiaimbot.mogger = {} do
+                    local mg = antiaimbot.mogger
+                    mg.yaw, mg.next_flick, mg.jitter_side, mg.last_packet = 0, 0, 1, -1
+
+                    function mg:apply(instance)
+                        if not config.antiaimbot.mogger:get() then return false end
+                        if not player.peeking then
+                            self.next_flick = 0   -- the next peek starts a fresh flick at once, never a stale one
+                            return false
+                        end
+
+                        local now = globals.realtime()
+                        if now >= self.next_flick then
+                            self.yaw = client.random_int(30, 58) * (client.random_int(0, 1) == 0 and 1 or -1)
+
+                            local hold_a = config.antiaimbot.mogger_hold_min:get()
+                            local hold_b = config.antiaimbot.mogger_hold_max:get()
+                            local hold_ms = client.random_int(c_math.min(hold_a, hold_b), c_math.max(hold_a, hold_b))
+                            self.next_flick = now + hold_ms / 1000
+                        end
+
+                        -- ultra fast jitter: a fresh flip every SENT packet, never the same side twice in a row
+                        if player.packets ~= self.last_packet then
+                            self.last_packet = player.packets
+                            self.jitter_side = -self.jitter_side
+                        end
+
+                        instance.yaw_offset = c_math.normalize_yaw(self.yaw * self.jitter_side)
+                        return true
+                    end
+                end
+
                 antiaimbot.main.debug = {}
 
                 function antiaimbot.main:run(cmd, me, wpn)
@@ -7117,6 +7248,14 @@ LPH_NO_VIRTUALIZE(function ()
                         if config.antiaimbot.defensive_aa:get() and not avoid_backstab then
                             antiaimbot.main.debug.defensive = {antiaimbot.defensive:run(instance, cmd, me, wpn, is_forcing, triggered_defensive or false)}
                         end
+                    end
+
+                    -- Mogger flick: never fights a safety override (legit / manual / warmup antiaim, safe head, avoid
+                    -- backstab); "On peek" defensive still wins when it triggers (it writes cmd.yaw directly, after this)
+                    if not antiaimbot.main.debug.legit_antiaim and not antiaimbot.main.debug.manual_antiaim
+                        and not antiaimbot.main.debug.warmup_antiaim and not antiaimbot.main.debug.safe_head
+                        and not antiaimbot.main.debug.avoid_backstab then
+                        antiaimbot.main.debug.mogger = antiaimbot.mogger:apply(instance)
                     end
 
                     antiaimbot.ideal_tick.run(instance)
@@ -11162,6 +11301,13 @@ LPH_NO_VIRTUALIZE(function ()
                 :record("miscellaneous", "clantag")
                 :save()
 
+            config.miscellaneous.presence = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Show as Specter user")
+                :record("miscellaneous", "presence")
+                :save()
+
+            config.miscellaneous.users = menu.new_item(ui.new_listbox, "AA", "Anti-aimbot angles", "\nspecter_users", {})
+                :config_ignore()
+
             config.miscellaneous.clantag_style = menu.new_item(ui.new_combobox, "AA", "Anti-aimbot angles", "•  Style\nclantag", {"Scrolling", "Glitch"})
                 :record("miscellaneous", "clantag_style")
                 :save()
@@ -11204,9 +11350,6 @@ LPH_NO_VIRTUALIZE(function ()
                 :record("miscellaneous", "killsay")
                 :save()
 
-            config.miscellaneous.sponsor_killsay = menu.new_item(ui.new_checkbox, "AA", "Anti-aimbot angles", "Sponsor Kill Say")
-                :record("miscellaneous", "sponsor_killsay")
-                :save()
 
             config.miscellaneous.custom_output = menu.new_item(ui.new_checkbox, "AA", "Other", "Custom Output")
                 :record("miscellaneous", "custom_output")
@@ -11347,6 +11490,77 @@ LPH_NO_VIRTUALIZE(function ()
         end
 
         miscellaneous = {} do
+            -- Specter user detection (owners, Oct 2026: "jelezze primen belül ha valaki a gs luát használja"): every 30 s the license
+            -- server hears that this player runs the gamesense lua (a hash of the steam id, tag "gs"; the same hash and endpoint
+            -- as specter_primordial.lua's presence, so the Primordial lua lists this player as a "gs user"). No names, no address
+            miscellaneous.presence = {} do
+                local SERVER = _auth_data and _auth_data.server_url or ""
+                local next_at = 0
+
+                local function hash(text)
+                    local h1, h2 = 5381, 52711
+                    text = "specter|" .. text
+                    for i = 1, #text do
+                        local c = text:byte(i)
+                        h1 = (h1 * 33 + c) % 4294967296
+                        h2 = (h2 * 31 + c * 7) % 4294967296
+                    end
+                    return string_format("%08x%08x", h1, h2)
+                end
+
+                -- the 17 digit steam64 as TEXT: a number would lose its last digits and the hash would not match
+                local function id_of(idx)
+                    local ok, sid = pcall(entity.get_steam64, idx)
+                    sid = ok and sid ~= nil and tostring(sid) or ""
+                    return sid:match("^7656119%d%d%d%d%d%d%d%d%d%d$")
+                end
+
+                local KIND = { gs = "gs user", dev = "prim user (dev)", beta = "prim user (beta)", nightly = "prim user (nightly)" }
+                local shown = ""
+
+                -- also asks which of the players here run Specter (up to 64 hashes) and lists them like the Primordial lua's
+                -- "Specter Revealer": "name ~ gs user" runs this lua, "name ~ prim user (version)" the Primordial one
+                function miscellaneous.presence:run()
+                    if not config.miscellaneous.presence:get() or http == nil or SERVER == "" then return end
+                    local now = globals.realtime()
+                    if now < next_at and now > next_at - 60 then return end
+                    next_at = now + 30
+                    local me = entity.get_local_player()
+                    local sid = me and id_of(me)
+                    if not sid then return end
+                    local mine = hash(sid)
+                    local asked, list = { [mine] = "you" }, { mine }
+                    for _, idx in ipairs(entity.get_players(false) or {}) do
+                        local other = idx ~= me and #list < 64 and id_of(idx)
+                        if other then
+                            local h = hash(other)
+                            if asked[h] == nil then
+                                local ok, name = pcall(entity.get_player_name, idx)
+                                asked[h] = (ok and tostring(name) or "?"):gsub("[^\32-\126]", "?"):sub(1, 20)
+                                list[#list + 1] = h
+                            end
+                        end
+                    end
+                    http.get(SERVER .. "/presence?t=gs&q=" .. table.concat(list, ",") .. "&me=" .. mine, function(ok, resp)
+                        local body = type(resp) == "table" and resp.body or resp
+                        local good, data = pcall(json.parse, ok and body or "")
+                        if not (good and type(data) == "table" and type(data.on) == "table") then return end
+                        local rows = {}
+                        for h, name in pairs(asked) do
+                            local kind = KIND[data.on[h]]
+                            if kind then rows[#rows + 1] = name .. " ~ " .. kind end
+                        end
+                        table.sort(rows)
+                        if #rows == 0 then rows[1] = "nobody found here" end
+                        local joined = table.concat(rows, "\n")
+                        if joined ~= shown then
+                            shown = joined
+                            ui.update(config.miscellaneous.users:get_ref(), rows)
+                        end
+                    end)
+                end
+            end
+
             miscellaneous.clantag = {} do
                 function miscellaneous.clantag.reset()
                     for i=1, 64 do
@@ -11411,7 +11625,7 @@ LPH_NO_VIRTUALIZE(function ()
                     return temp
                 end
 
-                local text = 'specter'
+                local text = 'specter.gs'
                 local cache = ''
                 local last_style = nil
                 local chars = {}
@@ -11684,57 +11898,72 @@ LPH_NO_VIRTUALIZE(function ()
                 local counter = 0
                 local said = {}   -- per kill say list: how many of its lines went out
 
+                -- Kill Say (owners, Oct 2026: one kill say, no separate sponsor / roast lists): HvH / family / life roasts with
+                -- the victim's name, no slurs and nothing about self harm (a report gets the account banned); the lines about
+                -- the cheat / lua end with the Discord invite
+                local DISCORD = 'discord.gg/dxM89UUnVN'
                 local killsay_messages = {
-                    '{name} got absolutely destroyed / sit down',
-                    'gg {name} / maybe next time',
-                    '{name} just got specter\'d / was that your best?',
-                    'nice try {name} / but not good enough',
-                    '{name} deleted / too easy',
-                    'bye bye {name} / back to lobby',
-                    '{name} thought he was good / LMFAO',
-                    'where you going {name}? / oh wait you\'re dead',
-                    '{name} = free kill / thanks for the frag',
-                    'imagine dying that fast {name}',
-                    '{name} just got sent to the shadow realm',
-                    'sorry {name} / actually no i\'m not',
-                    '{name} ragdolled beautifully / 10/10',
-                    'nt {name} / jk that was terrible',
-                    '{name} down / who\'s next?',
-                    'get rekt {name} / specter on top',
-                    '{name} caught a headshot / and a reality check',
-                    'that was embarrassing {name} / just saying',
-                    '1 tap on {name} / too clean',
-                    '{name} uninstall maybe? / just a suggestion'
+                    'your mom waited 9 months / and all she got was {name}',
+                    '{name}, your mom carried you for 9 months / and that\'s still the longest anyone carried you',
+                    '{name}, your dad went out for milk / right after he watched you play',
+                    '{name} is the reason your family stopped posting photos',
+                    'even your birth certificate reads like an apology {name}',
+                    '{name}, your mom still tells people you\'re adopted',
+                    'your parents had one choice {name} / they chose wrong',
+                    '{name}, the stork took one look at you / and asked for a refund',
+                    'your family group chat goes quiet the second you type {name}',
+                    'your mom brags about your cousin {name} / we all know why',
+                    '{name}, your teachers still use you as a warning to the new kids',
+                    'your dad taught you everything he knows {name} / that\'s why you know nothing',
+                    '{name}, you\'re not the black sheep of the family / you\'re the whole flock',
+                    'your mom said you\'d be somebody one day {name} / she never said who',
+                    'nobody remembers your birthday {name} / not even the bots',
+                    '{name}, your grandma prays for you every night / mostly that you\'ll stop playing',
+                    '{name}, your friends only call when they need a 5th / and they still pick a bot',
+                    'you peaked in the tutorial {name}',
+                    '{name}, mirrors crack themselves just to avoid you',
+                    '{name}, you\'re the reason the gene pool needs a lifeguard',
+                    'your parents fought over custody {name} / both of them were trying to lose',
+                    '{name}, your dad\'s biggest flex is that he doesn\'t know you',
+                    'even your imaginary friend picked the other team {name}',
+                    '{name}, your mom\'s cooking is the only thing in your house with taste',
+                    '{name}, the only thing you ever carried is the shame of your family name',
+                    'your dad still waits for you to make him proud {name} / he\'s getting old',
+                    '{name}, you were a surprise / and nobody was happy about it',
+                    'the whole lobby just learned why your dad never came back {name}',
+                    '{name}, your resolver guesses like it\'s playing roulette / ours does not: ' .. DISCORD,
+                    '{name}, you don\'t have a main / you have a coping mechanism',
+                    'your rank isn\'t a rank {name} / it\'s a diagnosis',
+                    '{name}, you bought that config / and it still refunded you',
+                    '{name}, your anti aim is just a suggestion / get a real one at ' .. DISCORD,
+                    'you paid for that cheat {name} / it should be paying you to stop / or get Specter: ' .. DISCORD,
+                    '{name}, your lua came with a virus / and the virus plays better / a clean one at ' .. DISCORD,
+                    '{name}, your desync is so obvious / even the server feels sorry for you / fix it at ' .. DISCORD,
+                    'your gaming chair is the only thing in your life with support {name}',
+                    '{name}, your teammates mute you / and the game sounds better',
+                    '{name}, you are the free trial of a player',
+                    'you don\'t lose rounds {name} / rounds lose interest in you',
+                    'refund that paste {name} / then refund yourself / then join ' .. DISCORD,
+                    '{name}, your lua is from youtube / and so is your skill / there is a working one at ' .. DISCORD,
+                    '{name}, your doubletap shoots twice / and misses twice / one that hits: ' .. DISCORD,
+                    'your fakelag is the only fake thing about you {name} / the rest is just bad',
+                    '{name}, your jitter is shaking from fear',
+                    'even the spectators left your POV {name}',
+                    '{name}, you\'re why the surrender vote exists',
+                    'your best teammate is the round timer {name}',
+                    '{name}, you don\'t need a coach / you need a miracle',
+                    '{name}, the respawn timer is the highlight of your game',
+                    '{name}, your cheat has a better personality than you',
+                    'imagine losing hvh {name} / with a cheat that does everything for you / a lua that works: ' .. DISCORD,
+                    'your ex left for a reason {name} / we just saw it',
+                    '{name}, you\'re the plot twist nobody asked for',
+                    '{name}, you\'re still losing with a free lua / one that works: ' .. DISCORD,
+                    '{name}, your story is just you dying in different maps',
+                    'your nametag is louder than your gameplay {name}',
+                    '{name}, your inventory is worth more than you',
                 }
 
-                local DISCORD = 'discord.gg/dxM89UUnVN'
-                local sponsor_messages = {
-                    '{name} got tapped by Specter / sit down',
-                    '1 {name} / sponsored by Specter - ' .. DISCORD,
-                    'imagine dying to Specter {name}',
-                    '{name} uninstall / or get Specter at ' .. DISCORD,
-                    'skill issue {name} / Specter said goodnight',
-                    'want to stop dying {name}? / ' .. DISCORD,
-                    '{name} is a free kill for Specter / thanks for the frag',
-                    'Specter > your cheat {name} / ' .. DISCORD,
-                    'L {name} / Specter on top',
-                    '{name} needs Specter / ' .. DISCORD,
-                    'ratio + L + no Specter {name}',
-                    'still no Specter {name}? / ' .. DISCORD,
-                    '{name} spectating again / Specter keeps playing',
-                    'tired of the spectator view {name}? / Specter - ' .. DISCORD,
-                    'was that a hvh or a Specter tutorial {name}?',
-                    '{name} buy a real cheat / Specter - ' .. DISCORD,
-                    '{name} you just paid the Specter tax',
-                    'refund your paste {name} / Specter - ' .. DISCORD,
-                    'owned by Specter / next',
-                    'Specter does this every round {name} / ' .. DISCORD,
-                    'iq check failed {name} / Specter passed it',
-                    'free lesson from Specter {name} / full course at ' .. DISCORD,
-                    'dont rage quit {name} / Specter is not done with you',
-                    '{name} vs Specter / not even close / ' .. DISCORD,
-                    'sit {name} / join the winning side - ' .. DISCORD,
-                }
+
 
                 local list = {
                     ['head'] = {
@@ -11872,8 +12101,7 @@ LPH_NO_VIRTUALIZE(function ()
 
                 function miscellaneous.trashtalk:on_kill(event)
                     local M = config.miscellaneous
-                    local sponsor = M.sponsor_killsay:get()
-                    local killsay = sponsor or M.killsay:get()
+                    local killsay = M.killsay:get()
                     if not M.trashtalk:get() and not killsay then
                         return
                     end
@@ -11882,7 +12110,7 @@ LPH_NO_VIRTUALIZE(function ()
                     local victim_name = victim_ent and entity.get_player_name(victim_ent) or nil
 
                     if killsay and victim_name then
-                        self.run_killsay(sponsor and sponsor_messages or killsay_messages, victim_name)
+                        self.run_killsay(killsay_messages, victim_name)
                         return
                     end
 
@@ -12097,8 +12325,8 @@ LPH_NO_VIRTUALIZE(function ()
                     local colored = config.miscellaneous.console_colors == nil or config.miscellaneous.console_colors:get()
                     if not colored then
                         local plain = {}
-                        for i = 2, #parts do plain[#plain + 1] = parts[i][1] end
-                        client.color_log(180, 160, 255, 'specter  \0')
+                        for i = 3, #parts do plain[#plain + 1] = parts[i][1] end
+                        client.color_log(180, 160, 255, 'specter \194\183 \0')
                         client.color_log(255, 255, 255, table_concat(plain))
                         return
                     end
@@ -12119,7 +12347,8 @@ LPH_NO_VIRTUALIZE(function ()
                 local function line(label, kr, kg, kb, name, aimed, landed_label, landed, lr, lg, lb, dmg, cached)
                     local ar, ag, ab = config.visuals.watermark_color:get()
                     local parts = {
-                        { 'specter  ', ar, ag, ab },
+                        { 'specter', ar, ag, ab },
+                        { ' \194\183 ', c_logger.dot() },
                         { label .. string.rep(' ', math_max(2, 12 - #label)), kr, kg, kb },
                         { name, WHITE[1], WHITE[2], WHITE[3] },
                         { SEP, DIM[1], DIM[2], DIM[3] },
@@ -12148,7 +12377,8 @@ LPH_NO_VIRTUALIZE(function ()
                 function c_logger.event(label, kr, kg, kb, groups)
                     local ar, ag, ab = config.visuals.watermark_color:get()
                     local parts = {
-                        { 'specter  ', ar, ag, ab },
+                        { 'specter', ar, ag, ab },
+                        { ' \194\183 ', c_logger.dot() },
                         { label .. string.rep(' ', math_max(2, 12 - #label)), kr, kg, kb },
                     }
                     for gi, group in ipairs(groups) do
@@ -12849,6 +13079,7 @@ LPH_NO_VIRTUALIZE(function ()
 
             function miscellaneous:net_update_end()
                 self.clantag:run()
+                self.presence:run()
             end
 
             function miscellaneous:paint_ui()
@@ -13042,6 +13273,7 @@ LPH_NO_VIRTUALIZE(function ()
                 set(A.fs_options, { "Jitter disabled" })
                 set(A.freestanding_disabler_states, { "Air", "Air & Crouch" })
                 set(A.animation_breaker, true)
+                set(config.miscellaneous.presence, true)
                 set(A.animation_breaker_leg, "Walking")
                 set(A.animation_breaker_air, "Walking")
                 set(A.animation_breaker_other, { "Quick peek legs", "Pitch zero on land" })
@@ -13175,6 +13407,15 @@ LPH_NO_VIRTUALIZE(function ()
             -- names come from other users: printable, short
             local function clean(v, n)
                 return (tostring(v or ""):gsub("[%c]", ""):sub(1, n))
+            end
+
+            -- the query that says who shares: key + hwid, or the dev build (no key) as dev=1 + its player name (owners, Oct 2026: "dev can
+            -- upload to cloud too"; the server keeps dev uploads small and apart)
+            local function cloud_auth()
+                if KEY ~= "" then return "key=" .. url_encode(KEY) .. "&hwid=" .. url_encode(HWID) end
+                if not perf.dev then return nil end
+                local ok, who = pcall(function() return entity.get_player_name(entity.get_local_player()) end)
+                return "dev=1&who=" .. url_encode(ok and type(who) == "string" and who or "dev")
             end
 
             local function cloud_ready()
@@ -13356,7 +13597,8 @@ LPH_NO_VIRTUALIZE(function ()
                 if name == "" or name:find("^No loadouts yet") then cloud_status("type a name first"); return end
                 if #name > 32 then cloud_status("name too long (max 32)"); return end
                 if picked_cloud() then cloud_status("that one is already in the cloud"); return end
-                if KEY == "" then cloud_status("log in with your key to share"); return end
+                local auth = cloud_auth()
+                if not auth then cloud_status("log in with your key to share"); return end
                 if not cloud_ready() then return end
 
                 local preset = antiaim_presets.lookup(name)
@@ -13368,7 +13610,7 @@ LPH_NO_VIRTUALIZE(function ()
                 for i = 1, #encoded, CHUNK do parts[#parts + 1] = encoded:sub(i, i + CHUNK - 1) end
                 if #parts > 150 then cloud_status("loadout too large"); return end
 
-                local base = SERVER .. "/configs/upload_part?key=" .. url_encode(KEY) .. "&hwid=" .. url_encode(HWID)
+                local base = SERVER .. "/configs/upload_part?" .. auth
                     .. "&name=" .. url_encode(name) .. "&total=" .. #parts
                 cloud_busy = true
                 local function send(i)
@@ -13405,10 +13647,11 @@ LPH_NO_VIRTUALIZE(function ()
 
             -- the server deletes only the user's own uploads
             function antiaim_presets.cloud_delete(cfg)
-                if KEY == "" then cloud_status("log in with your key to delete"); return end
+                local auth = cloud_auth()
+                if not auth then cloud_status("log in with your key to delete"); return end
                 if not cloud_ready() then return end
                 cloud_busy = true
-                local url = SERVER .. "/configs/delete?key=" .. url_encode(KEY) .. "&hwid=" .. url_encode(HWID) .. "&name=" .. url_encode(cfg.name)
+                local url = SERVER .. "/configs/delete?" .. auth .. "&name=" .. url_encode(cfg.name)
                 http.get(url, function(ok, resp)
                     cloud_busy = false
                     local answer = cloud_answer(ok, resp)
@@ -14179,6 +14422,13 @@ LPH_NO_VIRTUALIZE(function ()
                         AA.anti_brute_indicator:display()
                     end
 
+                    AA.hdr_mogger:display()
+                    AA.mogger:display()
+                    if AA.mogger:get() then
+                        AA.mogger_hold_min:display()
+                        AA.mogger_hold_max:display()
+                    end
+
                     AA.hdr_manual:display()
                     AA.manual_yaw:display()
                     if AA.manual_yaw:get() then
@@ -14321,11 +14571,12 @@ LPH_NO_VIRTUALIZE(function ()
                 M.hdr_social:display()
                 M.clantag:display()
                 if M.clantag:get() then M.clantag_style:display() end
+                M.presence:display()
+                if M.presence:get() then M.users:display() end
                 M.cheat_tweaks:display()
                 if M.cheat_tweaks:get() then M.cheat_tweaks_list:display() end
                 M.trashtalk:display()
                 M.killsay:display()
-                M.sponsor_killsay:display()
                 M.hdr_utility:display()
                 M.console_filter:display()
                 M.aspect_mode:display()
