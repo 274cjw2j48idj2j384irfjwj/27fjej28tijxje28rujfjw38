@@ -82,6 +82,11 @@ local user do
     end
 end
 
+-- The Skeet-hook log (Documents\skeet_lua_log.txt) shows the "stack overflow" always at the `return true` of c_table.contains,
+-- with only 3-4 slots in use: a LuaJIT trace problem of that host, not our recursion. In that host jit.off(anything but nil)
+-- turns the JIT off for the whole VM; in gamesense it only covers this chunk's main function (nothing).
+pcall(function() require("jit").off(true) end)
+
 -- ── PERFORMANCE MONITOR ──────────────────────────────────────────────
 -- Dev build only (console: spec_perf [seconds], spec_bench). Every event callback of the script is registered through
 -- set_cb, which times it while a measurement runs (QueryPerformanceCounter, else client.timestamp): the answer to "where
